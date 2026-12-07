@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import "./Attendance.css";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
 import { useRef } from "react";
+import mixpanel from "../utils/analytics";
 
 const normalize = (s) => s.trim().toLowerCase();
 
@@ -103,6 +104,7 @@ export default function Attendance() {
 
     const clampedValue = Math.min(100, Math.max(0, value));
     setTarget(clampedValue);
+    mixpanel.track("attendance_target_changed", { target_percent: clampedValue });
   };
 
   const updateSubject = (id, updated) => {
@@ -117,6 +119,10 @@ export default function Attendance() {
       attended: subject.attended + 1,
       total: subject.total + 1
     });
+    mixpanel.track("attendance_marked_present", {
+      attended_count: subject.attended + 1,
+      total_count: subject.total + 1,
+    });
   };
 
   const markAbsent = subject => {
@@ -124,6 +130,7 @@ export default function Attendance() {
       ...subject,
       total: subject.total + 1
     });
+    mixpanel.track("attendance_marked_absent", { total_count: subject.total + 1 });
   };
 
   const confirmAddSubject = () => {
@@ -168,6 +175,7 @@ export default function Attendance() {
 
     setNewSubjectName("");
     setShowModal(false);
+    mixpanel.track("attendance_subject_added");
   };
 
 
@@ -258,6 +266,7 @@ export default function Attendance() {
     );
 
     setOpenMenuId(null);
+    mixpanel.track("attendance_subject_deleted");
   };
 
 
@@ -280,6 +289,7 @@ export default function Attendance() {
     );
 
     setOpenMenuId(null);
+    mixpanel.track("attendance_reset");
   };
 
 
@@ -305,6 +315,10 @@ export default function Attendance() {
     );
 
     setEditSubject(null);
+    mixpanel.track("attendance_manually_updated", {
+      attended_count: Number(editAttended),
+      total_count: Number(editTotal),
+    });
   };
 
 

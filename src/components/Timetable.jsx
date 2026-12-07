@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { FiClock, FiX, FiRotateCcw, FiEdit, FiMoreVertical, FiCheck } from "react-icons/fi";
+import mixpanel from "../utils/analytics";
 import "./Timetable.css";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -229,6 +230,10 @@ const syncSubjectsToAttendance = (weekSlots) => {
     syncSubjectsToAttendance(weekSlots);
     setSavedWeek(mergedWeek);
     setEditing(false);
+    mixpanel.track("timetable_saved", {
+      class_count: Object.values(mergedWeek).reduce((count, classes) => count + classes.length, 0),
+      day_count: Object.keys(mergedWeek).length,
+    });
   };
 
   const resetTimetable = () => {
@@ -247,6 +252,7 @@ const syncSubjectsToAttendance = (weekSlots) => {
 
     setEditing(false);
     setActiveDay(getTodayDay());
+    mixpanel.track("timetable_reset");
   };
 
   const hasAnyTimetable = Object.keys(savedWeek).length > 0;
@@ -330,6 +336,7 @@ const syncSubjectsToAttendance = (weekSlots) => {
         },
       };
     });
+    mixpanel.track("timetable_class_postponed");
     setPostponePicker(null);
   };
 
@@ -351,6 +358,7 @@ const syncSubjectsToAttendance = (weekSlots) => {
         },
       };
     });
+    mixpanel.track("timetable_class_cancelled");
   };
 
   /* ---------------- RENDER ---------------- */

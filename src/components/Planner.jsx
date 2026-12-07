@@ -2,6 +2,7 @@ import "./Planner.css";
 import { BsChatDots } from "react-icons/bs";
 import { useState, useEffect } from "react";
 import { classifyCategory } from "../utils/classifyCategory";
+import mixpanel from "../utils/analytics";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
 import { FiSend } from "react-icons/fi";
 
@@ -263,6 +264,7 @@ function Planner() {
 
       // 3️⃣ Add all parsed events to tasks
       setTasks((prev) => [...parsedEvents, ...prev]);
+      mixpanel.track("planner_tasks_added", { task_count: parsedEvents.length });
 
       // 4️⃣ Clear input
       setInput("");
@@ -276,6 +278,7 @@ function Planner() {
 
     // remove immediately
     setTasks((prev) => prev.filter((task) => task.id !== id));
+    mixpanel.track("planner_task_deleted");
 
     // store deleted task for undo
     setRecentlyDeleted(deletedTask);
@@ -300,6 +303,13 @@ function Planner() {
   }
 
   function toggleTaskCompletion(id) {
+    const task = tasks.find((item) => item.id === id);
+    if (task) {
+      mixpanel.track("planner_task_completion_changed", {
+        completed: !task.completed,
+      });
+    }
+
     setTasks((prev) =>
       prev.map((task) =>
         task.id === id ? { ...task, completed: !task.completed } : task
@@ -332,6 +342,7 @@ function Planner() {
         task.id === id ? editTask : task
       )
     );
+    mixpanel.track("planner_task_edited");
     setEditingId(null);
     setEditTask(null);
   }
