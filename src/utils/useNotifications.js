@@ -14,8 +14,24 @@ const formatTime = (hour) => {
   return `${displayHour}:${minutes} ${period}`;
 };
 
+// Helper function to safely show a notification, checking for Service Worker first
+const showNotificationSafely = async (title, options) => {
+  try {
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration && registration.active && registration.showNotification) {
+        await registration.showNotification(title, options);
+        return;
+      }
+    }
+    // Fallback for desktop browsers without SW (or if SW failed)
+    new Notification(title, options);
+  } catch (error) {
+    console.error("Failed to show notification:", error);
+  }
+};
+
 export function useNotifications() {
-  /*
   useEffect(() => {
     // Check if browser supports notifications
     if (!("Notification" in window)) {
@@ -26,8 +42,21 @@ export function useNotifications() {
     const checkNotifications = () => {
       if (Notification.permission !== "granted") return;
 
-      const plannerData = JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
-      const notifiedState = JSON.parse(localStorage.getItem(NOTIFICATIONS_STATE_KEY)) || {};
+      let plannerData = [];
+      let notifiedState = {};
+      let savedWeek = {};
+      let allOverrides = {};
+
+      try {
+        plannerData = JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
+        notifiedState = JSON.parse(localStorage.getItem(NOTIFICATIONS_STATE_KEY)) || {};
+        savedWeek = JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
+        const overridesStr = sessionStorage.getItem("planly_timetableOverrides");
+        allOverrides = overridesStr ? JSON.parse(overridesStr) : {};
+      } catch (error) {
+        console.error("Error reading storage for notifications:", error);
+        return; // Avoid further crashes if storage is corrupt
+      }
 
       const now = Date.now();
 
@@ -49,15 +78,13 @@ export function useNotifications() {
           hasTime = true;
         } else {
           // If no time is specified, assume deadline is effectively end of day, but we'll notify at 9 AM
-          // actually let's stick to the midnight base for calculations.
-          // Adjust midnight to something reasonable like 9 AM for the "on the day" notification.
           deadlineTime += 9 * 60 * 60 * 1000;
         }
 
         // Define thresholds
         const thresholds = {
           "1_week": deadlineTime - 7 * 24 * 60 * 60 * 1000,
-          "2_days": deadlineTime - 2 * 24 * 60 * 60 * 1000,
+          "3_days": deadlineTime - 3 * 24 * 60 * 60 * 1000,
           "1_day": deadlineTime - 1 * 24 * 60 * 60 * 1000,
           "0_days": deadlineTime, // On the deadline day (at 9AM if no time, or exact time)
         };
@@ -66,21 +93,16 @@ export function useNotifications() {
           thresholds["30_mins"] = deadlineTime - 30 * 60 * 1000;
         }
 
-        // Sort thresholds from most recent to oldest so we only trigger the most relevant one if they open the app after being away
+        // Sort thresholds from most recent to oldest
         const sortedThresholdKeys = Object.keys(thresholds).sort((a, b) => thresholds[b] - thresholds[a]);
-
         let triggeredAny = false;
 
         for (const key of sortedThresholdKeys) {
           const thresholdTime = thresholds[key];
 
-          // If we have passed this threshold
           if (now >= thresholdTime) {
-            // If we haven't notified for this threshold yet
             if (!notifiedState[taskId].includes(key)) {
-              // And the deadline hasn't completely passed yet (allow up to 2 hours after exact time)
               if (now < deadlineTime + (hasTime ? 2 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)) {
-                // If we haven't triggered anything yet in this loop, trigger the most recent applicable one
                 if (!triggeredAny) {
                   const title = `Reminder: ${task.title}`;
                   let body = "";
@@ -88,8 +110,8 @@ export function useNotifications() {
 
                   if (key === "1_week") {
                     body = `Due in ${daysLeft > 1 ? daysLeft : 7} days`;
-                  } else if (key === "2_days") {
-                    body = `Due in ${daysLeft > 1 ? daysLeft : 2} days`;
+                  } else if (key === "3_days") {
+                    body = `Due in ${daysLeft > 1 ? daysLeft : 3} days`;
                   } else if (key === "1_day") {
                     body = "Due tomorrow";
                   } else if (key === "0_days") {
@@ -99,11 +121,10 @@ export function useNotifications() {
                     body = minsLeft === 0 ? `Due now (${task.time})` : `Due in ${minsLeft} minutes (${task.time})`;
                   }
 
-                  new Notification(title, { body });
+                  showNotificationSafely(title, { body, tag: `task_${taskId}` });
                   triggeredAny = true;
                 }
               }
-              // Mark as notified so we don't evaluate it again (even if we skipped triggering it to avoid spam)
               notifiedState[taskId].push(key);
             }
           }
@@ -111,15 +132,11 @@ export function useNotifications() {
       });
 
       // --- TIMETABLE CLASSES ---
-      const savedWeek = JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
       const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
       const todayDay = days[new Date().getDay()];
       const baseTodayClasses = savedWeek[todayDay] || [];
 
-      // Read overrides
       const todayIso = new Date().toISOString().slice(0, 10);
-      const overridesStr = sessionStorage.getItem("planly_timetableOverrides");
-      const allOverrides = overridesStr ? JSON.parse(overridesStr) : {};
       const todayOverrides = allOverrides[todayIso] || { cancelled: [], postponed: {} };
 
       const todayClasses = baseTodayClasses
@@ -141,34 +158,36 @@ export function useNotifications() {
         }
 
         const classStartTime = midnightMs + Number(cls.start) * 60 * 60 * 1000;
-        const classEndTime = midnightMs + Number(cls.end) * 60 * 60 * 1000;
-        const thresholdTime = classStartTime - 15 * 60 * 1000;
+        const classReminders = [
+          { key: "1_hour", time: classStartTime - 60 * 60 * 1000 },
+          { key: "15_mins", time: classStartTime - 15 * 60 * 1000 },
+        ];
 
-        if (now >= thresholdTime) {
-          if (!notifiedState[classId].includes("15_mins")) {
-            // Valid as long as the class hasn't ended yet
-            if (now < classEndTime) {
-              const title = `Class Reminder: ${cls.subject}`;
-              const diffMins = Math.round((classStartTime - now) / 60000);
-              const timeString = formatTime(cls.start);
-              let body = "";
+        classReminders.forEach((reminder, index) => {
+          if (notifiedState[classId].includes(reminder.key)) return;
 
-              if (diffMins > 0) {
-                body = `Starts in ${diffMins} minutes (${timeString})${cls.venue ? ` at ${cls.venue}` : ""}`;
-              } else if (diffMins === 0) {
-                body = `Starting now (${timeString})${cls.venue ? ` at ${cls.venue}` : ""}`;
-              } else {
-                body = `Started ${Math.abs(diffMins)} minutes ago (${timeString})${cls.venue ? ` at ${cls.venue}` : ""}`;
-              }
+          const nextReminderTime = classReminders[index + 1]?.time;
+          const isWithinReminderWindow =
+            now >= reminder.time && (nextReminderTime === undefined || now < nextReminderTime);
 
-              new Notification(title, { body, tag: classId });
-            }
-            notifiedState[classId].push("15_mins");
+          if (isWithinReminderWindow && now < classStartTime) {
+            const title = `Class Reminder: ${cls.subject}`;
+            const diffMins = Math.round((classStartTime - now) / 60000);
+            const timeString = formatTime(cls.start);
+            const body = `Starts in ${diffMins} minutes (${timeString})${cls.venue ? ` at ${cls.venue}` : ""}`;
+
+            showNotificationSafely(title, { body, tag: `${classId}_${reminder.key}` });
           }
-        }
+
+          if (now >= reminder.time) notifiedState[classId].push(reminder.key);
+        });
       });
 
-      localStorage.setItem(NOTIFICATIONS_STATE_KEY, JSON.stringify(notifiedState));
+      try {
+        localStorage.setItem(NOTIFICATIONS_STATE_KEY, JSON.stringify(notifiedState));
+      } catch (error) {
+        console.error("Error writing storage for notifications:", error);
+      }
     };
 
     // Check immediately on mount
@@ -177,19 +196,26 @@ export function useNotifications() {
     // Ask for permission on first user interaction to bypass browser blocking
     const requestPerm = async () => {
       if (Notification.permission === "default") {
-        const perm = await Notification.requestPermission();
-        if (perm === "granted") {
-          checkNotifications();
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm === "granted") {
+            checkNotifications();
+          }
+        } catch (error) {
+          console.error("Error requesting permission", error);
         }
       }
       document.removeEventListener("click", requestPerm);
     };
+    
     document.addEventListener("click", requestPerm);
 
     // Check every minute
     const intervalId = setInterval(checkNotifications, 60 * 1000);
 
-    return () => clearInterval(intervalId);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("click", requestPerm); // Fix: Remove event listener on unmount
+    };
   }, []);
-  */
 }
