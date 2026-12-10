@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getCalendarDayDistance,
+  getExactEventNotification,
   getImmediateEventNotification,
   getLocalMidnight,
   getTaskDeadline,
@@ -61,4 +62,25 @@ test("creates an immediate today or tomorrow notification for a newly added even
   assert.equal(today?.body, "Due today at 2:30 PM");
   assert.equal(tomorrow?.title, "Event added: Quiz");
   assert.equal(tomorrow?.body, "Due tomorrow at 9:00 AM");
+});
+
+test("creates a separate notification at the exact event time", () => {
+  const event = {
+    title: "Project review",
+    date: new Date(2026, 11, 10).getTime(),
+    time: "14:30",
+  };
+
+  const before = getExactEventNotification(
+    event,
+    new Date(2026, 11, 10, 14, 29, 59)
+  );
+  const atTime = getExactEventNotification(
+    event,
+    new Date(2026, 11, 10, 14, 30, 0)
+  );
+
+  assert.equal(before, null);
+  assert.equal(atTime?.title, "Now: Project review");
+  assert.equal(atTime?.body, "Starts now at 2:30 PM");
 });

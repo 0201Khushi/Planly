@@ -102,6 +102,18 @@ export function getImmediateEventNotification(task, now = Date.now()) {
   };
 }
 
+export function getExactEventNotification(task, now = Date.now()) {
+  const taskDeadline = getTaskDeadline(task);
+  if (!taskDeadline?.hasTime) return null;
+
+  if (now < taskDeadline.deadlineTime) return null;
+
+  return {
+    title: `Now: ${task.title || "Untitled event"}`,
+    body: `Starts now at ${formatTime12Hour(task.time)}`,
+  };
+}
+
 function formatLocalIsoDate(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -212,9 +224,6 @@ export function useNotifications() {
 
         if (!notifiedState[taskId]) notifiedState[taskId] = [];
         notifiedState[taskId].push(createdKey);
-        if (getCalendarDayDistance(task.date, now) === 0) {
-          notifiedState[taskId].push("0_days");
-        }
       });
 
       plannerData.forEach(task => {
@@ -233,6 +242,20 @@ export function useNotifications() {
         const daysLeft = getCalendarDayDistance(task.date, now);
         if (daysLeft === null || daysLeft < 0) return;
 
+        if (hasTime && now >= deadlineTime) {
+          const exactKey = "exact_time";
+          if (!notifiedState[taskId].includes(exactKey)) {
+            const exactNotification = getExactEventNotification(task, now);
+            if (exactNotification) {
+              showNotificationSafely(exactNotification.title, {
+                body: exactNotification.body,
+                tag: `task_${taskId}_${exactKey}`,
+              });
+            }
+            notifiedState[taskId].push(exactKey);
+          }
+        }
+
         const thresholds = {};
 
         if (daysLeft >= 7) {
@@ -244,7 +267,9 @@ export function useNotifications() {
         if (daysLeft >= 1) {
           thresholds["1_day"] = getDeadlineThreshold(deadlineMidnight, 1, deadlineTime);
         }
-        thresholds["0_days"] = deadlineTime;
+        if (!hasTime) {
+          thresholds["0_days"] = deadlineTime;
+        }
 
         if (hasTime) {
           thresholds["30_mins"] = deadlineTime - 30 * 60 * 1000;
@@ -398,17 +423,25 @@ export function useNotifications() {
       }
     };
 
+    const handleVisibilityChanged = () => {
+      if (document.visibilityState === "visible") {
+        checkNotifications();
+      }
+    };
+
     window.addEventListener("planly:planner-updated", handlePlannerUpdated);
     window.addEventListener("storage", handleStorageUpdated);
+    document.addEventListener("visibilitychange", handleVisibilityChanged);
 
-    // Check every minute
-    const intervalId = setInterval(checkNotifications, 60 * 1000);
+    // Check frequently so timed events notify close to their exact local time.
+    const intervalId = setInterval(checkNotifications, 15 * 1000);
 
     return () => {
       clearInterval(intervalId);
       document.removeEventListener("click", requestPerm); // Fix: Remove event listener on unmount
       window.removeEventListener("planly:planner-updated", handlePlannerUpdated);
       window.removeEventListener("storage", handleStorageUpdated);
+      document.removeEventListener("visibilitychange", handleVisibilityChanged);
     };
   }, []);
 }
