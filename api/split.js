@@ -35,6 +35,7 @@ function looksLikeEventChunk(text) {
 
   return (
     EVENT_KEYWORDS.some(k => trimmed.toLowerCase().includes(k)) ||
+    /\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/.test(trimmed) ||
     /\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(trimmed) ||
     /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(st|nd|rd|th)?\b/i.test(trimmed) ||
     /\b\d{1,2}:\d{2}\s?(am|pm)\b/i.test(trimmed) ||
@@ -95,6 +96,7 @@ function isSyllabusEvent(text) {
 // Decide if text is a REAL planner event
 function isPrimaryEvent(text) {
   const hasDate =
+    /\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/.test(text) ||
     /\b\d{1,2}(st|nd|rd|th)?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December)\b/i.test(text) ||
     /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(st|nd|rd|th)?\b/i.test(text) ||
     /\btoday|tomorrow\b/i.test(text);

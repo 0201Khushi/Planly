@@ -46,3 +46,20 @@ test("split and parse handlers return fallback data when Groq is unavailable", a
     }
   }
 });
+
+test("split handler keeps every event with a numeric day-month date", async () => {
+  const events = [
+    "Quiz on 10.12.2026",
+    "Exam on 11-12-26",
+    "Project due 12/12/2026",
+  ];
+  const response = createResponse();
+
+  await splitHandler(
+    { method: "POST", body: { text: events.join("\n") } },
+    response
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, events);
+});

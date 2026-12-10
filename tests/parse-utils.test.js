@@ -42,6 +42,19 @@ test("keeps supplied values while cleaning temporal details from the event title
 });
 
 test("extracts numeric dates and 24-hour times", () => {
+  const dateFormats = [
+    "10.12.2026",
+    "10.12.26",
+    "10-12-2026",
+    "10-12-26",
+    "10/12/2026",
+    "10/12/26",
+  ];
+
+  for (const dateText of dateFormats) {
+    assert.equal(extractDateFromText(dateText), "2026-12-10");
+  }
+
   const result = applyRuleBasedExtraction("Project review on 07.11.25 at 14:30", {});
 
   assert.equal(result.date, "2025-11-07");
