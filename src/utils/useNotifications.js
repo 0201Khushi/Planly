@@ -181,6 +181,52 @@ export function useNotifications() {
       return;
     }
 
+    const exactTimers = new Map();
+
+    const scheduleExactNotifications = (plannerData, notifiedState) => {
+      const activeTaskIds = new Set();
+
+      plannerData.forEach((task) => {
+        if (!task?.id || task.completed) return;
+
+        const taskDeadline = getTaskDeadline(task);
+        if (!taskDeadline?.hasTime) return;
+
+        const taskId = String(task.id);
+        activeTaskIds.add(taskId);
+
+        if (notifiedState[taskId]?.includes("exact_time")) return;
+
+        const delay = taskDeadline.deadlineTime - Date.now();
+        if (delay <= 0) return;
+
+        if (delay > 2147483647) return;
+        const existingTimer = exactTimers.get(taskId);
+        if (existingTimer?.deadlineTime === taskDeadline.deadlineTime) return;
+        if (existingTimer) {
+          window.clearTimeout(existingTimer.timerId);
+          exactTimers.delete(taskId);
+        }
+
+        const timerId = window.setTimeout(() => {
+          exactTimers.delete(taskId);
+          checkNotifications();
+        }, delay);
+
+        exactTimers.set(taskId, {
+          timerId,
+          deadlineTime: taskDeadline.deadlineTime,
+        });
+      });
+
+      exactTimers.forEach((timer, taskId) => {
+        if (!activeTaskIds.has(taskId)) {
+          window.clearTimeout(timer.timerId);
+          exactTimers.delete(taskId);
+        }
+      });
+    };
+
     const checkNotifications = (plannerOverride = null, immediateTasks = []) => {
       if (Notification.permission !== "granted") return;
 
@@ -206,6 +252,7 @@ export function useNotifications() {
       }
 
       const now = Date.now();
+      scheduleExactNotifications(plannerData, notifiedState);
 
       immediateTasks.forEach((task) => {
         if (!task?.id || task.completed) return;
@@ -438,6 +485,8 @@ export function useNotifications() {
 
     return () => {
       clearInterval(intervalId);
+      exactTimers.forEach((timer) => window.clearTimeout(timer.timerId));
+      exactTimers.clear();
       document.removeEventListener("click", requestPerm); // Fix: Remove event listener on unmount
       window.removeEventListener("planly:planner-updated", handlePlannerUpdated);
       window.removeEventListener("storage", handleStorageUpdated);
