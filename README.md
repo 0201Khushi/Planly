@@ -109,7 +109,9 @@ Users can paste:
 
 The system:
 
-- Uses AI parsing (LLaMA via Groq API)  
+- Uses AI parsing (GPT-OSS via Groq API)
+- Applies deterministic date, time, and venue extraction when those fields are missing
+- Keeps dates and times out of generated event titles
 - Converts text into structured event cards  
 - Automatically classifies items into:
   - Today  
@@ -144,7 +146,7 @@ Ensures data consistency across the system.
 |----------|------------|
 | Frontend | React (Vite) |
 | Styling | HTML, Vanilla CSS, JSX |
-| AI Parsing | Groq API (LLaMA) |
+| AI Parsing | Groq API (GPT-OSS) |
 | UI Design | Figma |
 | Deployment | Vercel |
 

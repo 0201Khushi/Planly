@@ -5,6 +5,10 @@ import { classifyCategory } from "../utils/classifyCategory";
 import mixpanel from "../utils/analytics";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
 import { FiSend } from "react-icons/fi";
+import {
+  applyRuleBasedExtraction,
+  extractDateFromText,
+} from "../../lib/parse-utils.js";
 
 
 const CATEGORIES_KEY = "planly_categories";
@@ -17,6 +21,7 @@ const PLANNER_KEY = "planly_planner_data";
 function Planner() {
 
   const [input, setInput] = useState("");
+  const [parserNotice, setParserNotice] = useState("");
 
   // ✅ LOAD TASKS FROM STORAGE
   const [tasks, setTasks] = useState([]);
@@ -219,34 +224,64 @@ function Planner() {
   async function handleAdd() {
     if (!input.trim()) return;
 
+    setParserNotice("");
+
     try {
-      // 1️⃣ Ask backend to split message into event texts
-      const splitRes = await fetch("/api/split", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ text: input }),
-      });
+      let eventTexts;
+      let usedLocalParsing = false;
 
-      const splitPayload = await splitRes.json();
-      const eventTexts = normalizeEventTexts(splitPayload, input);
+      try {
+        const splitRes = await fetch("/api/split", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ text: input }),
+        });
 
-      // 2️⃣ Parse EACH event separately
+        if (!splitRes.ok) {
+          throw new Error(`Event splitting failed (${splitRes.status})`);
+        }
+
+        const splitPayload = await splitRes.json();
+        eventTexts = normalizeEventTexts(splitPayload, input);
+      } catch (error) {
+        console.error("Event splitting failed:", error);
+        eventTexts = [input.trim()];
+        usedLocalParsing = true;
+      }
+
       const parsedEvents = await Promise.all(
         eventTexts.map(async (eventText) => {
-          const res = await fetch("/api/parse", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ text: eventText }),
-          });
+          let parsed;
+          try {
+            const res = await fetch("/api/parse", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ text: eventText }),
+            });
 
-          const parsed = await res.json();
+            if (!res.ok) {
+              throw new Error(`Event parsing failed (${res.status})`);
+            }
+
+            parsed = await res.json();
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("Event parser returned an invalid response");
+            }
+          } catch (error) {
+            console.error("Event parsing failed:", error);
+            parsed = applyRuleBasedExtraction(eventText);
+            usedLocalParsing = true;
+          }
+
           const finalDate =
+            dateStringToLocalTimestamp(extractDateFromText(eventText)) ||
             inferOrdinalDate(eventText) ||
             inferDateFromText(eventText) ||
+            dateStringToLocalTimestamp(parsed.date) ||
             null;
 
             return {
@@ -262,14 +297,16 @@ function Planner() {
         })
       );
 
-      // 3️⃣ Add all parsed events to tasks
       setTasks((prev) => [...parsedEvents, ...prev]);
       mixpanel.track("planner_tasks_added", { task_count: parsedEvents.length });
 
-      // 4️⃣ Clear input
       setInput("");
+      if (usedLocalParsing) {
+        console.log("Some parsing services were unavailable; your message was added using available fallbacks.");
+      }
     } catch (err) {
       console.error("Add failed:", err);
+      setParserNotice("Could not add this message. Please try again.");
     }
   }
   function handleDelete(id) {
@@ -369,6 +406,11 @@ function Planner() {
       "saturday",
     ];
 
+    if (lower.includes("day after tomorrow")) {
+      base.setDate(base.getDate() + 2);
+      return toLocalMidnightTimestamp(base);
+    }
+
     if (lower.includes("today")) {
       return toLocalMidnightTimestamp(base);
     }
@@ -463,6 +505,38 @@ function Planner() {
     return toLocalMidnightTimestamp(
       new Date(year, monthIndex, day)
     );
+  }
+
+  function dateStringToLocalTimestamp(value) {
+    if (typeof value !== "string") return null;
+
+    const isoMatch = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    const numericMatch = value.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+    const match = isoMatch
+      ? [isoMatch[0], isoMatch[1], isoMatch[2], isoMatch[3]]
+      : numericMatch
+        ? [
+            numericMatch[0],
+            numericMatch[3].length === 2
+              ? String(Number(numericMatch[3]) < 70 ? 2000 + Number(numericMatch[3]) : 1900 + Number(numericMatch[3]))
+              : numericMatch[3],
+            numericMatch[2],
+            numericMatch[1],
+          ]
+        : null;
+    if (!match) return null;
+
+    const [, year, month, day] = match;
+    const date = new Date(Number(year), Number(month) - 1, Number(day));
+    if (
+      date.getFullYear() !== Number(year) ||
+      date.getMonth() !== Number(month) - 1 ||
+      date.getDate() !== Number(day)
+    ) {
+      return null;
+    }
+
+    return toLocalMidnightTimestamp(date);
   }
   function formatDateWithDay(timestamp) {
     if (!timestamp) return "";
@@ -697,6 +771,9 @@ function Planner() {
 
       {/* Input Box */}
       <div className={`paste-box ${isComposerExpanded ? "expanded" : "collapsed"}`} style={{ marginTop: "16px" }}>
+        {parserNotice && (
+          <p className="parser-notice" role="status">{parserNotice}</p>
+        )}
         <div className="paste-header">
           <span className="paste-title">< BsChatDots style={{ marginRight: "8px" }} />Paste messages</span>
           <button className="add-btn" onClick={handleAdd} aria-label="Send message">

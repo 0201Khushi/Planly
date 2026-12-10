@@ -187,6 +187,12 @@
   margin-bottom: 6px;
 }
 
+.parser-notice {
+  margin: 0 0 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+
 .paste-title {
   font-family: 'Inter';
   font-size: 15px;

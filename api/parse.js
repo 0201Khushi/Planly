@@ -1,4 +1,5 @@
 import Groq from "groq-sdk";
+import { applyRuleBasedExtraction } from "../lib/parse-utils.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -11,13 +12,13 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Invalid input" });
   }
 
-  const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY,
-  });
-
   try {
+    const groq = new Groq({
+      apiKey: process.env.GROQ_API_KEY,
+    });
+
     const completion = await groq.chat.completions.create({
-      model: "llama-3.1-8b-instant",
+      model: "openai/gpt-oss-20b",
       temperature: 0,
       messages: [
         {
@@ -52,18 +53,11 @@ Schema:
     const raw = completion.choices[0].message.content.trim();
     const parsed = JSON.parse(raw);
 
-    return res.status(200).json(parsed);
+    return res.status(200).json(applyRuleBasedExtraction(text, parsed));
 
   } catch (err) {
     console.error("Parsing error:", err);
 
-    // Absolute fallback (frontend must never break)
-    return res.status(200).json({
-      title: text.slice(0, 50),
-      date: "",
-      time: "",
-      venue: "",
-      notes: text,
-    });
+    return res.status(200).json(applyRuleBasedExtraction(text));
   }
 }
