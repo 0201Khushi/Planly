@@ -35,7 +35,7 @@ test("split and parse handlers return fallback data when Groq is unavailable", a
     await parseHandler({ method: "POST", body: { text } }, parseResponse);
 
     assert.equal(parseResponse.statusCode, 200);
-    assert.equal(parseResponse.body.time, "9:00 AM");
+    assert.equal(parseResponse.body.time, "09:00");
     assert.equal(parseResponse.body.venue, "Room 101");
     assert.equal(parseResponse.body.title, "Quiz in Room 101");
   } finally {

@@ -1,8 +1,125 @@
 import { useEffect } from 'react';
+import { formatTime12Hour, normalizeTimeTo24Hour } from '../../lib/parse-utils.js';
 
 const PLANNER_KEY = "planly_planner_data";
 const TIMETABLE_KEY = "planly_savedWeek";
 const NOTIFICATIONS_STATE_KEY = "planly_notifications_state";
+
+export function getLocalMidnight(value) {
+  let date;
+
+  if (typeof value === "number") {
+    date = new Date(value);
+  } else if (typeof value === "string") {
+    const isoDate = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (isoDate) {
+      date = new Date(
+        Number(isoDate[1]),
+        Number(isoDate[2]) - 1,
+        Number(isoDate[3])
+      );
+    } else {
+      const parsed = new Date(value);
+      date = Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+  }
+
+  if (!date || Number.isNaN(date.getTime())) return null;
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+function addCalendarDays(date, days) {
+  const result = new Date(date);
+  result.setDate(result.getDate() + days);
+  return result;
+}
+
+export function getCalendarDayDistance(deadlineDate, now) {
+  const deadlineMidnight = getLocalMidnight(deadlineDate);
+  if (!deadlineMidnight) return null;
+
+  const nowMidnight = new Date(now);
+  nowMidnight.setHours(0, 0, 0, 0);
+
+  return Math.round(
+    (Date.UTC(
+      deadlineMidnight.getFullYear(),
+      deadlineMidnight.getMonth(),
+      deadlineMidnight.getDate()
+    ) -
+      Date.UTC(
+        nowMidnight.getFullYear(),
+        nowMidnight.getMonth(),
+        nowMidnight.getDate()
+      )) /
+      (24 * 60 * 60 * 1000)
+  );
+}
+
+export function getTaskDeadline(task) {
+  const dateMidnight = getLocalMidnight(task?.date);
+  if (!dateMidnight) return null;
+
+  if (task.time) {
+    const normalizedTime = normalizeTimeTo24Hour(task.time);
+    if (normalizedTime) {
+      const [hours, minutes] = normalizedTime.split(":").map(Number);
+      dateMidnight.setHours(hours, minutes, 0, 0);
+      return { deadlineTime: dateMidnight.getTime(), hasTime: true };
+    }
+  }
+
+  dateMidnight.setHours(9, 0, 0, 0);
+  return { deadlineTime: dateMidnight.getTime(), hasTime: false };
+}
+
+export function getImmediateEventNotification(task, now = Date.now()) {
+  if (!task?.date || task.completed) return null;
+
+  const taskDeadline = getTaskDeadline(task);
+  if (!taskDeadline) return null;
+
+  const daysLeft = getCalendarDayDistance(task.date, now);
+  if (daysLeft === null || daysLeft < 0) return null;
+
+  const displayTime = task.time ? formatTime12Hour(task.time) : "";
+  let body;
+
+  if (daysLeft === 0) {
+    body = displayTime ? `Due today at ${displayTime}` : "Due today";
+  } else if (daysLeft === 1) {
+    body = displayTime ? `Due tomorrow at ${displayTime}` : "Due tomorrow";
+  } else {
+    body = displayTime
+      ? `Due in ${daysLeft} days at ${displayTime}`
+      : `Due in ${daysLeft} days`;
+  }
+
+  return {
+    title: `Event added: ${task.title || "Untitled event"}`,
+    body,
+  };
+}
+
+function formatLocalIsoDate(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getDeadlineThreshold(deadlineMidnight, daysBefore, deadlineTime) {
+  const threshold = addCalendarDays(deadlineMidnight, -daysBefore);
+  const deadlineDate = new Date(deadlineTime);
+  threshold.setHours(
+    deadlineDate.getHours(),
+    deadlineDate.getMinutes(),
+    0,
+    0
+  );
+  return threshold.getTime();
+}
 
 const formatTime = (hour) => {
   const totalMinutes = Math.round(hour * 60);
@@ -13,6 +130,19 @@ const formatTime = (hour) => {
   const minutes = String(m).padStart(2, "0");
   return `${displayHour}:${minutes} ${period}`;
 };
+
+export async function requestNotificationPermission() {
+  if (!("Notification" in window)) return "unsupported";
+  if (Notification.permission === "granted") return "granted";
+  if (Notification.permission === "denied") return "denied";
+
+  try {
+    return await Notification.requestPermission();
+  } catch (error) {
+    console.error("Failed to request notification permission:", error);
+    return "denied";
+  }
+}
 
 // Helper function to safely show a notification, checking for Service Worker first
 const showNotificationSafely = async (title, options) => {
@@ -39,7 +169,7 @@ export function useNotifications() {
       return;
     }
 
-    const checkNotifications = () => {
+    const checkNotifications = (plannerOverride = null, immediateTasks = []) => {
       if (Notification.permission !== "granted") return;
 
       let plannerData = [];
@@ -49,6 +179,11 @@ export function useNotifications() {
 
       try {
         plannerData = JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
+        if (Array.isArray(plannerOverride)) {
+          const mergedTasks = new Map(plannerData.map((task) => [task.id, task]));
+          plannerOverride.forEach((task) => mergedTasks.set(task.id, task));
+          plannerData = [...mergedTasks.values()];
+        }
         notifiedState = JSON.parse(localStorage.getItem(NOTIFICATIONS_STATE_KEY)) || {};
         savedWeek = JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
         const overridesStr = sessionStorage.getItem("planly_timetableOverrides");
@@ -60,6 +195,28 @@ export function useNotifications() {
 
       const now = Date.now();
 
+      immediateTasks.forEach((task) => {
+        if (!task?.id || task.completed) return;
+
+        const taskId = task.id;
+        const createdKey = `created_${taskId}`;
+        if (notifiedState[taskId]?.includes(createdKey)) return;
+
+        const immediateNotification = getImmediateEventNotification(task, now);
+        if (!immediateNotification) return;
+
+        showNotificationSafely(immediateNotification.title, {
+          body: immediateNotification.body,
+          tag: createdKey,
+        });
+
+        if (!notifiedState[taskId]) notifiedState[taskId] = [];
+        notifiedState[taskId].push(createdKey);
+        if (getCalendarDayDistance(task.date, now) === 0) {
+          notifiedState[taskId].push("0_days");
+        }
+      });
+
       plannerData.forEach(task => {
         if (!task.date || task.completed) return; // Skip if no date or already completed
 
@@ -68,26 +225,26 @@ export function useNotifications() {
           notifiedState[taskId] = [];
         }
 
-        // Calculate absolute time of deadline
-        let deadlineTime = task.date; // Midnight of the deadline day
-        let hasTime = false;
+        const taskDeadline = getTaskDeadline(task);
+        if (!taskDeadline) return;
 
-        if (task.time) {
-          const [hours, minutes] = task.time.split(":").map(Number);
-          deadlineTime += (hours * 60 * 60 * 1000) + (minutes * 60 * 1000);
-          hasTime = true;
-        } else {
-          // If no time is specified, assume deadline is effectively end of day, but we'll notify at 9 AM
-          deadlineTime += 9 * 60 * 60 * 1000;
+        const { deadlineTime, hasTime } = taskDeadline;
+        const deadlineMidnight = getLocalMidnight(task.date);
+        const daysLeft = getCalendarDayDistance(task.date, now);
+        if (daysLeft === null || daysLeft < 0) return;
+
+        const thresholds = {};
+
+        if (daysLeft >= 7) {
+          thresholds["1_week"] = getDeadlineThreshold(deadlineMidnight, 7, deadlineTime);
         }
-
-        // Define thresholds
-        const thresholds = {
-          "1_week": deadlineTime - 7 * 24 * 60 * 60 * 1000,
-          "3_days": deadlineTime - 3 * 24 * 60 * 60 * 1000,
-          "1_day": deadlineTime - 1 * 24 * 60 * 60 * 1000,
-          "0_days": deadlineTime, // On the deadline day (at 9AM if no time, or exact time)
-        };
+        if (daysLeft >= 3) {
+          thresholds["3_days"] = getDeadlineThreshold(deadlineMidnight, 3, deadlineTime);
+        }
+        if (daysLeft >= 1) {
+          thresholds["1_day"] = getDeadlineThreshold(deadlineMidnight, 1, deadlineTime);
+        }
+        thresholds["0_days"] = deadlineTime;
 
         if (hasTime) {
           thresholds["30_mins"] = deadlineTime - 30 * 60 * 1000;
@@ -106,19 +263,24 @@ export function useNotifications() {
                 if (!triggeredAny) {
                   const title = `Reminder: ${task.title}`;
                   let body = "";
-                  const daysLeft = Math.round((deadlineTime - now) / (24 * 60 * 60 * 1000));
+                  const currentDaysLeft = getCalendarDayDistance(task.date, now) ?? 0;
 
                   if (key === "1_week") {
-                    body = `Due in ${daysLeft > 1 ? daysLeft : 7} days`;
+                    body = `Due in ${Math.max(7, currentDaysLeft)} days`;
                   } else if (key === "3_days") {
-                    body = `Due in ${daysLeft > 1 ? daysLeft : 3} days`;
+                    body = `Due in ${Math.max(3, currentDaysLeft)} days`;
                   } else if (key === "1_day") {
-                    body = "Due tomorrow";
+                    body = currentDaysLeft === 1 ? "Due tomorrow" : "Due today";
                   } else if (key === "0_days") {
-                    body = hasTime ? `Due today at ${task.time}` : "Due today";
+                    body = hasTime
+                      ? `Due today at ${formatTime12Hour(task.time)}`
+                      : "Due today";
                   } else if (key === "30_mins") {
                     const minsLeft = Math.max(0, Math.round((deadlineTime - now) / 60000));
-                    body = minsLeft === 0 ? `Due now (${task.time})` : `Due in ${minsLeft} minutes (${task.time})`;
+                    const displayTime = formatTime12Hour(task.time);
+                    body = minsLeft === 0
+                      ? `Due now (${displayTime})`
+                      : `Due in ${minsLeft} minutes (${displayTime})`;
                   }
 
                   showNotificationSafely(title, { body, tag: `task_${taskId}` });
@@ -136,7 +298,7 @@ export function useNotifications() {
       const todayDay = days[new Date().getDay()];
       const baseTodayClasses = savedWeek[todayDay] || [];
 
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayIso = formatLocalIsoDate(new Date());
       const todayOverrides = allOverrides[todayIso] || { cancelled: [], postponed: {} };
 
       const todayClasses = baseTodayClasses
@@ -210,12 +372,43 @@ export function useNotifications() {
     
     document.addEventListener("click", requestPerm);
 
+    const handlePlannerUpdated = (event) => {
+      const immediateTasks = Array.isArray(event?.detail?.tasks)
+        ? event.detail.tasks
+        : [];
+
+      if (Notification.permission === "granted") {
+        checkNotifications(immediateTasks, immediateTasks);
+      } else if (Notification.permission === "default") {
+        Notification.requestPermission()
+          .then((permission) => {
+            if (permission === "granted") {
+              checkNotifications(immediateTasks, immediateTasks);
+            }
+          })
+          .catch((error) => {
+            console.error("Failed to request notification permission:", error);
+          });
+      }
+    };
+
+    const handleStorageUpdated = (event) => {
+      if (event.key === PLANNER_KEY || event.key === NOTIFICATIONS_STATE_KEY) {
+        checkNotifications();
+      }
+    };
+
+    window.addEventListener("planly:planner-updated", handlePlannerUpdated);
+    window.addEventListener("storage", handleStorageUpdated);
+
     // Check every minute
     const intervalId = setInterval(checkNotifications, 60 * 1000);
 
     return () => {
       clearInterval(intervalId);
       document.removeEventListener("click", requestPerm); // Fix: Remove event listener on unmount
+      window.removeEventListener("planly:planner-updated", handlePlannerUpdated);
+      window.removeEventListener("storage", handleStorageUpdated);
     };
   }, []);
 }

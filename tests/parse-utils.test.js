@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   applyRuleBasedExtraction,
   extractDateFromText,
+  formatTime12Hour,
+  normalizeTimeTo24Hour,
 } from "../lib/parse-utils.js";
 
 test("fills missing fields from the original message and removes date/time from title", () => {
@@ -19,7 +21,8 @@ test("fills missing fields from the original message and removes date/time from 
   );
 
   assert.equal(result.date, expectedDate);
-  assert.equal(result.time, "9:30 PM");
+  assert.equal(result.time, "21:30");
+  assert.equal(formatTime12Hour(result.time), "9:30 PM");
   assert.equal(result.venue, "Room 204");
   assert.equal(result.title, "Biology quiz in Room 204");
 });
@@ -37,7 +40,8 @@ test("keeps supplied values while cleaning temporal details from the event title
 
   assert.equal(result.title, "Exam");
   assert.equal(result.date, "2027-12-12");
-  assert.equal(result.time, "1:00 PM");
+  assert.equal(result.time, "13:00");
+  assert.equal(formatTime12Hour(result.time), "1:00 PM");
   assert.equal(result.venue, "Auditorium");
 });
 
@@ -59,6 +63,7 @@ test("extracts numeric dates and 24-hour times", () => {
 
   assert.equal(result.date, "2025-11-07");
   assert.equal(result.time, "14:30");
+  assert.equal(formatTime12Hour(result.time), "2:30 PM");
   assert.equal(result.title, "Project review");
 });
 
@@ -86,6 +91,16 @@ test("normalizes a month-name date returned by the LLM", () => {
   });
 
   assert.equal(result.date, extractDateFromText("Dec 10"));
+});
+
+test("normalizes 12-hour and 24-hour values and formats display consistently", () => {
+  assert.equal(normalizeTimeTo24Hour("9:30 AM"), "09:30");
+  assert.equal(normalizeTimeTo24Hour("12:05 AM"), "00:05");
+  assert.equal(normalizeTimeTo24Hour("12:05 PM"), "12:05");
+  assert.equal(normalizeTimeTo24Hour("14:30"), "14:30");
+  assert.equal(formatTime12Hour("00:05"), "12:05 AM");
+  assert.equal(formatTime12Hour("12:05"), "12:05 PM");
+  assert.equal(formatTime12Hour("14:30"), "2:30 PM");
 });
 
 test("extracts relative weekdays and time-of-day phrases", () => {

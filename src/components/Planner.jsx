@@ -3,11 +3,14 @@ import { BsChatDots } from "react-icons/bs";
 import { useState, useEffect } from "react";
 import { classifyCategory } from "../utils/classifyCategory";
 import mixpanel from "../utils/analytics";
+import { requestNotificationPermission } from "../utils/useNotifications";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
 import { FiSend } from "react-icons/fi";
 import {
   applyRuleBasedExtraction,
   extractDateFromText,
+  formatTime12Hour,
+  normalizeTimeTo24Hour,
 } from "../../lib/parse-utils.js";
 
 
@@ -65,7 +68,14 @@ function Planner() {
     const saved = localStorage.getItem(PLANNER_KEY);
     if (saved) {
       try {
-        setTasks(JSON.parse(saved));
+        const savedTasks = JSON.parse(saved);
+        if (!Array.isArray(savedTasks)) throw new Error("Planner data is not an array");
+
+        const migratedTasks = savedTasks.map((task) => ({
+          ...task,
+          time: normalizeTimeTo24Hour(task.time) || task.time || "",
+        }));
+        setTasks(migratedTasks);
       } catch (e) {
         console.error("Failed to parse planner data", e);
         setTasks([]);
@@ -202,29 +212,36 @@ function Planner() {
   ];
 
   function normalizeEventTexts(raw, fallbackText) {
+    let eventTexts;
+
     if (Array.isArray(raw)) {
-      return raw
+      eventTexts = raw
         .map((item) => (typeof item === "string" ? item.trim() : ""))
         .filter(Boolean);
-    }
-
-    if (Array.isArray(raw?.events)) {
-      return raw.events
+    } else if (Array.isArray(raw?.events)) {
+      eventTexts = raw.events
         .map((item) => (typeof item === "string" ? item.trim() : ""))
         .filter(Boolean);
+    } else if (typeof raw === "string" && raw.trim()) {
+      eventTexts = [raw.trim()];
+    } else {
+      eventTexts = [fallbackText.trim()].filter(Boolean);
     }
 
-    if (typeof raw === "string" && raw.trim()) {
-      return [raw.trim()];
-    }
-
-    return [fallbackText.trim()];
+    const seen = new Set();
+    return eventTexts.filter((text) => {
+      const key = text.toLowerCase().replace(/\s+/g, " ").trim();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   async function handleAdd() {
     if (!input.trim()) return;
 
     setParserNotice("");
+    await requestNotificationPermission();
 
     try {
       let eventTexts;
@@ -284,10 +301,13 @@ function Planner() {
             dateStringToLocalTimestamp(parsed.date) ||
             null;
 
+            const normalizedTime = normalizeTimeTo24Hour(parsed.time) || "";
+
             return {
             id: Date.now() + Math.random(),
             ...parsed,
             date: finalDate,
+            time: normalizedTime,
             category: classifyCategory(
               `${parsed.title || ""} ${parsed.notes || ""}`,
               // pass only the currently visible categories
@@ -297,7 +317,39 @@ function Planner() {
         })
       );
 
-      setTasks((prev) => [...parsedEvents, ...prev]);
+      const existingKeys = new Set(
+        tasks.map((task) =>
+          [
+            (task.title || "").toLowerCase().trim(),
+            task.date || "",
+            normalizeTimeTo24Hour(task.time) || "",
+            (task.venue || "").toLowerCase().trim(),
+          ].join("|")
+        )
+      );
+      const uniqueParsedEvents = [];
+      const seenInPaste = new Set();
+
+      for (const event of parsedEvents) {
+        const key = [
+          (event.title || "").toLowerCase().trim(),
+          event.date || "",
+          normalizeTimeTo24Hour(event.time) || "",
+          (event.venue || "").toLowerCase().trim(),
+        ].join("|");
+
+        if (!existingKeys.has(key) && !seenInPaste.has(key)) {
+          seenInPaste.add(key);
+          uniqueParsedEvents.push(event);
+        }
+      }
+
+      setTasks((prev) => [...uniqueParsedEvents, ...prev]);
+      window.dispatchEvent(
+        new CustomEvent("planly:planner-updated", {
+          detail: { tasks: uniqueParsedEvents },
+        })
+      );
       mixpanel.track("planner_tasks_added", { task_count: parsedEvents.length });
 
       setInput("");
@@ -374,9 +426,13 @@ function Planner() {
   }
 
   function saveEdit(id) {
+    const normalizedEditTask = {
+      ...editTask,
+      time: normalizeTimeTo24Hour(editTask.time) || "",
+    };
     setTasks(prev =>
       prev.map(task =>
-        task.id === id ? editTask : task
+        task.id === id ? normalizedEditTask : task
       )
     );
     mixpanel.track("planner_task_edited");
@@ -597,7 +653,7 @@ function Planner() {
 
       {/* Filter Pills */}
       <div className="filter-row">
-        {["Past", , "All", "Upcoming", "Today", "Tomorrow"].map((f) => (
+        {["Past", "All", "Upcoming", "Today", "Tomorrow"].map((f) => (
           <div
             key={f}
             className={`filter-pill ${timeFilter === f ? "active" : ""}`}
@@ -695,11 +751,11 @@ function Planner() {
                   <label className="field-label">Time</label>
                   <input
                     type="time"
-                    value={editTask.time || ""}
+                    value={normalizeTimeTo24Hour(editTask.time) || ""}
                     onChange={(e) =>
                       setEditTask((prev) => ({
                         ...prev,
-                        time: e.target.value,
+                        time: normalizeTimeTo24Hour(e.target.value),
                       }))
                     }
                   />
@@ -747,7 +803,7 @@ function Planner() {
                 )}
 
                 {task.time && (
-                  <div className="event-time">{task.time}</div>
+                  <div className="event-time">{formatTime12Hour(task.time)}</div>
                 )}
 
                 {task.venue && (
