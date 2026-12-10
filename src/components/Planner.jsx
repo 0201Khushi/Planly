@@ -3,7 +3,11 @@ import { BsChatDots } from "react-icons/bs";
 import { useState, useEffect } from "react";
 import { classifyCategory } from "../utils/classifyCategory";
 import mixpanel from "../utils/analytics";
-import { requestNotificationPermission } from "../utils/useNotifications";
+import {
+  cancelOneSignalEvent,
+  requestNotificationPermission,
+  scheduleOneSignalEvent,
+} from "../utils/useNotifications";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
 import { FiSend } from "react-icons/fi";
 import {
@@ -241,7 +245,12 @@ function Planner() {
     if (!input.trim()) return;
 
     setParserNotice("");
-    await requestNotificationPermission();
+    const notificationPermission = await requestNotificationPermission();
+    if (notificationPermission === "denied") {
+      setParserNotice("Notifications are blocked. Enable them in your browser or phone settings.");
+    } else if (notificationPermission === "unsupported") {
+      setParserNotice("This browser does not support notifications.");
+    }
 
     try {
       let eventTexts;
@@ -344,10 +353,17 @@ function Planner() {
         }
       }
 
-      setTasks((prev) => [...uniqueParsedEvents, ...prev]);
+      const scheduledEvents = await Promise.all(
+        uniqueParsedEvents.map(async (event) => ({
+          ...event,
+          oneSignalNotificationIds: await scheduleOneSignalEvent(event),
+        }))
+      );
+
+      setTasks((prev) => [...scheduledEvents, ...prev]);
       window.dispatchEvent(
         new CustomEvent("planly:planner-updated", {
-          detail: { tasks: uniqueParsedEvents },
+          detail: { tasks: scheduledEvents },
         })
       );
       mixpanel.track("planner_tasks_added", { task_count: parsedEvents.length });
@@ -364,6 +380,7 @@ function Planner() {
   function handleDelete(id) {
     const deletedTask = tasks.find((t) => t.id === id);
     if (!deletedTask) return;
+    void cancelOneSignalEvent(deletedTask);
 
     // remove immediately
     setTasks((prev) => prev.filter((task) => task.id !== id));
@@ -430,11 +447,24 @@ function Planner() {
       ...editTask,
       time: normalizeTimeTo24Hour(editTask.time) || "",
     };
+    const previousTask = tasks.find((task) => task.id === id);
+    if (previousTask) void cancelOneSignalEvent(previousTask);
+
     setTasks(prev =>
       prev.map(task =>
         task.id === id ? normalizedEditTask : task
       )
     );
+    void scheduleOneSignalEvent(normalizedEditTask).then((notificationIds) => {
+      if (!notificationIds) return;
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === id
+            ? { ...task, oneSignalNotificationIds: notificationIds }
+            : task
+        )
+      );
+    });
     mixpanel.track("planner_task_edited");
     setEditingId(null);
     setEditTask(null);

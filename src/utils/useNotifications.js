@@ -145,14 +145,231 @@ const formatTime = (hour) => {
 
 export async function requestNotificationPermission() {
   if (!("Notification" in window)) return "unsupported";
-  if (Notification.permission === "granted") return "granted";
-  if (Notification.permission === "denied") return "denied";
+
+  let permission = Notification.permission;
+  if (permission === "default") {
+    try {
+      permission = await Notification.requestPermission();
+    } catch (error) {
+      console.error("[Planly Notifications] Native notification permission request failed:", error);
+      return "denied";
+    }
+  }
+
+  if (permission === "granted") {
+    console.log("[Planly Notifications] Permission granted; initializing OneSignal.");
+    const oneSignal = await initializeOneSignal();
+
+    if (oneSignal) {
+      try {
+        const sdkPermission =
+          oneSignal.Notifications?.permission;
+        if (sdkPermission !== "granted") {
+          await oneSignal.Notifications?.requestPermission();
+        }
+      } catch (error) {
+        console.error("[Planly Notifications] OneSignal subscription prompt failed:", error);
+      }
+    }
+  } else {
+    console.warn(`[Planly Notifications] Permission is "${permission}"; OneSignal unavailable.`);
+    console.log("[Planly Notifications] Browser fallback will not run until notification permission is granted.");
+  }
+
+  return permission;
+}
+
+const ONE_SIGNAL_EXTERNAL_ID_KEY = "planly_onesignal_external_id";
+
+export function getOneSignalExternalId() {
+  let externalId = localStorage.getItem(ONE_SIGNAL_EXTERNAL_ID_KEY);
+  if (!externalId) {
+    externalId =
+      typeof crypto?.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `planly_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(ONE_SIGNAL_EXTERNAL_ID_KEY, externalId);
+  }
+  return externalId;
+}
+
+let oneSignalInitializationPromise = null;
+
+export async function initializeOneSignal() {
+  const appId =
+    import.meta.env.VITE_ONESIGNAL_APP_ID ||
+    import.meta.env.VITE_ONE_SIGNAL_APP_ID;
+  if (!appId) {
+    console.warn("[Planly Notifications] OneSignal App ID is not configured; using browser fallback/local timers.");
+    return null;
+  }
+  if (oneSignalInitializationPromise) {
+    return oneSignalInitializationPromise;
+  }
+  if (!window.OneSignalDeferred) {
+    window.OneSignalDeferred = [];
+  }
+
+  oneSignalInitializationPromise = new Promise((resolve) => {
+    window.OneSignalDeferred.push((OneSignal) => {
+      const configure = async () => {
+        try {
+          await OneSignal.init({
+            appId,
+            allowLocalhostAsSecureOrigin: true,
+            serviceWorkerParam: { scope: "/" },
+            serviceWorkerPath: "/OneSignalSDKWorker.js",
+          });
+        } catch (error) {
+          const alreadyInitialized =
+            /already initialized/i.test(String(error?.message || error));
+          if (!alreadyInitialized) {
+            console.error("OneSignal initialization failed:", error);
+            resolve(null);
+            return;
+          }
+        }
+
+        try {
+          const pushSubscription = OneSignal.User?.PushSubscription;
+          console.log("[Planly Notifications] Native notification permission:", Notification.permission);
+          console.log("[Planly Notifications] OneSignal push supported:", OneSignal.Notifications?.isPushSupported());
+          console.log("[Planly Notifications] OneSignal subscription opted in:", pushSubscription?.optedIn);
+
+          if (pushSubscription?.optedIn === false) {
+            console.log("[Planly Notifications] Opting this device into OneSignal push.");
+            await pushSubscription.optIn();
+          }
+
+          let subscriptionId =
+            pushSubscription?.id ||
+            (typeof pushSubscription?.getId === "function"
+              ? await pushSubscription.getId()
+              : null);
+
+          if (!subscriptionId) {
+            for (let attempt = 1; attempt <= 10 && !subscriptionId; attempt += 1) {
+              await new Promise((resolve) => window.setTimeout(resolve, 300));
+              subscriptionId =
+                pushSubscription?.id ||
+                (typeof pushSubscription?.getId === "function"
+                  ? await pushSubscription.getId()
+                  : null);
+              console.log(
+                `[Planly Notifications] Subscription ID check ${attempt}/10:`,
+                subscriptionId || "not ready"
+              );
+            }
+          }
+
+          if (subscriptionId) {
+            localStorage.setItem("planly_onesignal_subscription_id", subscriptionId);
+            console.log("[Planly Notifications] OneSignal ready; device subscription found.");
+            console.log("[Planly Notifications] Scheduling mode: OneSignal REST API.");
+          } else {
+            console.warn("[Planly Notifications] OneSignal initialized but no push subscription ID was found.");
+            console.log("[Planly Notifications] Scheduling mode: browser fallback/local timers.");
+          }
+
+          pushSubscription?.addEventListener?.("change", (event) => {
+            const changedId = event?.current?.id || pushSubscription.id;
+            if (changedId) {
+              localStorage.setItem("planly_onesignal_subscription_id", changedId);
+              console.log("[Planly Notifications] OneSignal subscription changed; new subscription ID captured.");
+              console.log("[Planly Notifications] Scheduling mode: OneSignal REST API.");
+            }
+          });
+          resolve(OneSignal);
+        } catch (error) {
+          console.error("OneSignal login failed:", error);
+          resolve(null);
+        }
+      };
+
+      void configure();
+    });
+  });
+
+  return oneSignalInitializationPromise;
+}
+
+export async function scheduleOneSignalEvent(task, immediate = true) {
+  if (!task?.id) return null;
+
+  let subscriptionId =
+    localStorage.getItem("planly_onesignal_subscription_id");
+
+  if (!subscriptionId) {
+    await initializeOneSignal();
+    subscriptionId =
+      localStorage.getItem("planly_onesignal_subscription_id");
+  }
+
+  const taskDeadline = getTaskDeadline(task);
+  if (!taskDeadline) {
+    console.error("[Planly Notifications] OneSignal scheduling skipped; event date is invalid.");
+    console.log("[Planly Notifications] Scheduling mode: browser fallback/local timers.");
+    return null;
+  }
+
+  const exactTimestamp = taskDeadline.hasTime
+    ? new Date(taskDeadline.deadlineTime).toISOString()
+    : null;
+  const immediateNotification = getImmediateEventNotification(task);
 
   try {
-    return await Notification.requestPermission();
+    const response = await fetch("/api/onesignal-schedule", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subscriptionId,
+        immediate,
+        event: {
+          id: task.id,
+          title: task.title,
+          displayTime: task.time ? formatTime12Hour(task.time) : "",
+          exactTimestamp,
+          immediateBody: immediateNotification?.body || "Your event was added to Planly",
+        },
+      }),
+    });
+
+    const payload = await response.json();
+    if (!response.ok) {
+      console.error("[Planly Notifications] OneSignal API scheduling failed; using browser fallback.", payload);
+      console.log("[Planly Notifications] Scheduling mode: browser fallback/local timers.");
+      return null;
+    }
+
+    console.log(
+      `[Planly Notifications] OneSignal API scheduled event "${task.title || "Untitled event"}".`
+    );
+    if (payload.notificationIds?.exact) {
+      console.log(
+        `[Planly Notifications] Exact-time push scheduled for ${new Date(taskDeadline.deadlineTime).toLocaleString()}.`
+      );
+    }
+    return payload.notificationIds || null;
   } catch (error) {
-    console.error("Failed to request notification permission:", error);
-    return "denied";
+    console.error("[Planly Notifications] OneSignal API request failed; using browser fallback.", error);
+    console.log("[Planly Notifications] Scheduling mode: browser fallback/local timers.");
+    return null;
+  }
+}
+
+export async function cancelOneSignalEvent(task) {
+  if (!task?.oneSignalNotificationIds) return;
+
+  try {
+    await fetch("/api/onesignal-cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        notificationIds: task.oneSignalNotificationIds,
+      }),
+    });
+  } catch (error) {
+    console.error("OneSignal cancellation request failed:", error);
   }
 }
 
@@ -162,11 +379,13 @@ const showNotificationSafely = async (title, options) => {
     if ('serviceWorker' in navigator) {
       const registration = await navigator.serviceWorker.getRegistration();
       if (registration && registration.active && registration.showNotification) {
+        console.log(`[Planly Notifications] Browser fallback displayed "${title}" via service worker.`);
         await registration.showNotification(title, options);
         return;
       }
     }
     // Fallback for desktop browsers without SW (or if SW failed)
+    console.log(`[Planly Notifications] Browser fallback displayed "${title}" via Notification API.`);
     new Notification(title, options);
   } catch (error) {
     console.error("Failed to show notification:", error);
@@ -181,7 +400,11 @@ export function useNotifications() {
       return;
     }
 
+    void initializeOneSignal();
+
     const exactTimers = new Map();
+    console.log("[Planly Notifications] Legacy polling/timer logic enabled as a fallback.");
+    console.log("[Planly Notifications] Reminder poll interval: 15 seconds.");
 
     const scheduleExactNotifications = (plannerData, notifiedState) => {
       const activeTaskIds = new Set();
@@ -210,6 +433,9 @@ export function useNotifications() {
 
         const timerId = window.setTimeout(() => {
           exactTimers.delete(taskId);
+          console.log(
+            `[Planly Notifications] Exact-time local timer fired for task ${taskId}; rechecking notification state.`
+          );
           checkNotifications();
         }, delay);
 
@@ -217,6 +443,9 @@ export function useNotifications() {
           timerId,
           deadlineTime: taskDeadline.deadlineTime,
         });
+        console.log(
+          `[Planly Notifications] Exact-time local timer scheduled for ${new Date(taskDeadline.deadlineTime).toLocaleString()} (task ${taskId}).`
+        );
       });
 
       exactTimers.forEach((timer, taskId) => {
@@ -294,6 +523,9 @@ export function useNotifications() {
           if (!notifiedState[taskId].includes(exactKey)) {
             const exactNotification = getExactEventNotification(task, now);
             if (exactNotification) {
+              console.log(
+                `[Planly Notifications] Exact-time browser fallback triggered for "${task.title || "Untitled event"}".`
+              );
               showNotificationSafely(exactNotification.title, {
                 body: exactNotification.body,
                 tag: `task_${taskId}_${exactKey}`,
@@ -427,22 +659,41 @@ export function useNotifications() {
     // Check immediately on mount
     checkNotifications();
 
-    // Ask for permission on first user interaction to bypass browser blocking
-    const requestPerm = async () => {
-      if (Notification.permission === "default") {
-        try {
-          const perm = await Notification.requestPermission();
-          if (perm === "granted") {
-            checkNotifications();
-          }
-        } catch (error) {
-          console.error("Error requesting permission", error);
+    const syncExistingTimedEvents = async () => {
+      if (Notification.permission !== "granted") return;
+
+      try {
+        const storedTasks = JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
+        if (!Array.isArray(storedTasks)) return;
+
+        let changed = false;
+        const updatedTasks = await Promise.all(
+          storedTasks.map(async (task) => {
+            if (
+              !task?.time ||
+              task.completed ||
+              task.oneSignalNotificationIds?.exact
+            ) {
+              return task;
+            }
+
+            const notificationIds = await scheduleOneSignalEvent(task, false);
+            if (!notificationIds?.exact) return task;
+
+            changed = true;
+            return { ...task, oneSignalNotificationIds: notificationIds };
+          })
+        );
+
+        if (changed) {
+          localStorage.setItem(PLANNER_KEY, JSON.stringify(updatedTasks));
         }
+      } catch (error) {
+        console.error("Failed to sync existing timed events with OneSignal:", error);
       }
-      document.removeEventListener("click", requestPerm);
     };
-    
-    document.addEventListener("click", requestPerm);
+
+    void syncExistingTimedEvents();
 
     const handlePlannerUpdated = (event) => {
       const immediateTasks = Array.isArray(event?.detail?.tasks)
@@ -451,16 +702,6 @@ export function useNotifications() {
 
       if (Notification.permission === "granted") {
         checkNotifications(immediateTasks, immediateTasks);
-      } else if (Notification.permission === "default") {
-        Notification.requestPermission()
-          .then((permission) => {
-            if (permission === "granted") {
-              checkNotifications(immediateTasks, immediateTasks);
-            }
-          })
-          .catch((error) => {
-            console.error("Failed to request notification permission:", error);
-          });
       }
     };
 
@@ -487,7 +728,6 @@ export function useNotifications() {
       clearInterval(intervalId);
       exactTimers.forEach((timer) => window.clearTimeout(timer.timerId));
       exactTimers.clear();
-      document.removeEventListener("click", requestPerm); // Fix: Remove event listener on unmount
       window.removeEventListener("planly:planner-updated", handlePlannerUpdated);
       window.removeEventListener("storage", handleStorageUpdated);
       document.removeEventListener("visibilitychange", handleVisibilityChanged);
