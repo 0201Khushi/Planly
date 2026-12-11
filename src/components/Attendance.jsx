@@ -416,17 +416,7 @@ export default function Attendance() {
   return (
     <div className="attendance-page">
       <header className="top-bar">
-        <h2
-          style={{
-            fontFamily: "Inter",
-            fontSize: "22px",
-            fontWeight: "200",
-            color: "#000",
-            margin: 0,
-          }}
-        >
-          Attendance
-        </h2>
+        <h2 className="tab-page-title">Attendance</h2>
       </header>
 
       {/* SUMMARY */}

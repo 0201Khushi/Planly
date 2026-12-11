@@ -380,12 +380,7 @@ const syncSubjectsToAttendance = (weekSlots) => {
     <div className="timetable-page">
       {/* TOP BAR */}
       <header className="top-bar">
-      <h2 style={{
-      fontSize: "22px",
-      fontWeight: "200",
-      color: "#000",
-      margin: 0,
-    }}>Timetable</h2>
+      <h2 className="tab-page-title">Timetable</h2>
     </header>
 
       {/* SCROLL AREA */}
@@ -571,7 +566,9 @@ const syncSubjectsToAttendance = (weekSlots) => {
             <div className="top-section">
               <h2 style={{
       fontSize: "22px",
-      color: "#000",
+      color: "#64748b",
+      fontFamily: "Jura, sans-serif",
+      fontWeight: "500",
       
     }}>Edit {activeDay}</h2>
               <button className="tt-primary-btn" onClick={saveTimetable}>

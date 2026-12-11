@@ -116,12 +116,7 @@ function Planner() {
     return (
       <div className="planner-page">
         <header className="top-bar">
-          <h2 style={{
-            fontSize: "22px",
-            fontWeight: "600",
-            fontFamily: "Inter, sans-serif",
-            margin: 0,
-          }}>Plannr</h2>
+          <h2 className="tab-page-title">Planner</h2>
         </header>
         <p style={{ padding: "16px", opacity: 0.6 }}>
           Loading your schedule…
@@ -652,12 +647,7 @@ function Planner() {
 
       {/* Header */}
       <header className="top-bar">
-        <p style={{
-          fontSize: "22px",
-          fontWeight: "200",
-          color: "#000",
-          margin: 0,
-        }}>Planner</p>
+        <p className="tab-page-title">Planner</p>
       </header>
 
     
