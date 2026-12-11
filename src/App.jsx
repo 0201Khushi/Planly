@@ -1,6 +1,7 @@
 import './App.css';
 import mixpanel from "./utils/analytics";
 import logo from './assets/logo.png';
+import desktopImage from './assets/desktop.png';
 import { useState, useEffect } from "react";
 import Home from "./components/Home";
 import Attendance from "./components/Attendance";
@@ -22,13 +23,12 @@ function App() {
   return (
     <div className="app-root">
       {/* Desktop Message */}
-      <div className="desktop-message" >
-        <div className="container">
-          <img src={logo} alt="logo" />
-
-        </div>
-        <p>This app is designed for <b>mobile devices</b></p>
-        <p>Please open this link on your <b>phone</b>📱</p>
+      <div className="desktop-message">
+        <img
+          className="desktop-fullscreen-image"
+          src={desktopImage}
+          alt="Planly desktop view"
+        />
       </div>
 
       {/* Mobile App */}

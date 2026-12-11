@@ -34,33 +34,16 @@ body,
   justify-content: center;
   align-items: center;
   height: 100vh;
-  text-align: center;
-  padding: 2rem;
+  width: 100vw;
+  overflow: hidden;
+  background: #F4F6FA;
 }
 
-.desktop-message {
-  text-align: center;
-}
-
-.desktop-message h1 {
-  color: #5B6CFF;
-  font-size: 2.2rem;
-  margin-bottom: 0.5rem;
-}
-
-.desktop-message p {
-  color: #555;
-  font-size: 1rem;
-}
-
-.container {
+.desktop-fullscreen-image {
+  width: 100vw;
   height: 100vh;
-  background-color: #F4F6FA;
-
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-direction: column;
+  display: block;
+  object-fit: cover;
 }
 
 .mobile-app {
