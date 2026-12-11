@@ -13,12 +13,46 @@ import { useNotifications } from "./utils/useNotifications";
 
 function App() {
   const [activeTab, setActiveTab] = useState("home");
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallButton, setShowInstallButton] = useState(false);
 
   useNotifications();
 
   useEffect(() => {
     mixpanel.track("app_opened");
+
+    const handleBeforeInstallPrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+      setShowInstallButton(true);
+    };
+
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setShowInstallButton(false);
+      mixpanel.track("pwa_installed");
+    };
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
   }, []);
+
+  const handleInstall = async () => {
+    if (!installPrompt) return;
+
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+
+    if (choice.outcome === "accepted") {
+      setShowInstallButton(false);
+    }
+    setInstallPrompt(null);
+  };
 
   return (
     <div className="app-root">
@@ -38,6 +72,11 @@ function App() {
           {activeTab === "home" && (
             <header className="top-bar">
               <img src={logo} alt="Planly" className="logo" />
+              {showInstallButton && installPrompt && (
+                <button className="install-app-button" type="button" onClick={handleInstall}>
+                  Install app
+                </button>
+              )}
             </header>)}
 
           {/* MAIN CONTENT */}
