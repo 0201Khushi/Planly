@@ -52,13 +52,22 @@ const QUOTES = [
 "Clarity, one task at a time."
 ];
 
-const todayMidnight = (() => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-})();
+const getDayBoundaries = () => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
 
-const tomorrowMidnight = todayMidnight + 86400000;
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  const dayAfterTomorrow = new Date(tomorrow);
+  dayAfterTomorrow.setDate(dayAfterTomorrow.getDate() + 1);
+
+  return {
+    todayMidnight: today.getTime(),
+    tomorrowMidnight: tomorrow.getTime(),
+    dayAfterTomorrowMidnight: dayAfterTomorrow.getTime(),
+  };
+};
 
 const getGreeting = () => {
   const h = new Date().getHours();
@@ -77,6 +86,15 @@ const getFormattedDate = () => {
     day: "numeric",
     year: "numeric"
   });
+};
+
+const formatHour = (hour) => {
+  const totalMinutes = Math.round(Number(hour) * 60);
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  const period = h >= 12 ? "PM" : "AM";
+  const displayHour = h % 12 === 0 ? 12 : h % 12;
+  return `${displayHour}:${String(m).padStart(2, "0")} ${period}`;
 };
 
 export default function Home() {
@@ -100,70 +118,118 @@ export default function Home() {
       setShowPopup(true);
     }
 
-    const planner =
-      JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
-    const attendance =
-      JSON.parse(localStorage.getItem(ATTENDANCE_KEY)) || {};
-    const timetable =
-      JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
+    const refreshDashboard = () => {
+      const {
+        todayMidnight,
+        tomorrowMidnight,
+        dayAfterTomorrowMidnight,
+      } = getDayBoundaries();
 
-    setTodayDeadlines(
-      planner.filter(
-        t =>
-          t.category !== "Classes" &&
-          t.date >= todayMidnight &&
-          t.date < tomorrowMidnight
-      )
-    );
+      const planner =
+        JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
+      const attendance =
+        JSON.parse(localStorage.getItem(ATTENDANCE_KEY)) || {};
+      const timetable =
+        JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
 
-    setTomorrowDeadlines(
-      planner.filter(
-        t =>
-          t.category !== "Classes" &&
-          t.date >= tomorrowMidnight &&
-          t.date < tomorrowMidnight + 86400000
-      )
-    );
+      setTodayDeadlines(
+        planner.filter(
+          t =>
+            t.category !== "Classes" &&
+            t.date >= todayMidnight &&
+            t.date < tomorrowMidnight
+        )
+      );
 
-    setExtraClasses(
-      planner.filter(
-        t =>
-          t.category === "Classes" &&
-          t.date >= todayMidnight &&
-          t.date < tomorrowMidnight &&
-          t.title
-      )
-    );
+      setTomorrowDeadlines(
+        planner.filter(
+          t =>
+            t.category !== "Classes" &&
+            t.date >= tomorrowMidnight &&
+            t.date < dayAfterTomorrowMidnight
+        )
+      );
 
-    const todayKey = getTodayDay();
-    const todayOverrides = JSON.parse(sessionStorage.getItem("planly_timetableOverrides") || "{}")[
-      new Date().toISOString().slice(0, 10)
-    ] || { cancelled: [], postponed: {} };
+      setExtraClasses(
+        planner.filter(
+          t =>
+            t.category === "Classes" &&
+            t.date >= todayMidnight &&
+            t.date < tomorrowMidnight &&
+            t.title
+        )
+      );
 
-    const classes = (timetable[todayKey] || []).filter((_, index) => !todayOverrides.cancelled.includes(index));
-    setTodayClasses(classes);
+      const today = new Date();
+      const dateKey = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, "0"),
+        String(today.getDate()).padStart(2, "0"),
+      ].join("-");
+      const allOverrides =
+        JSON.parse(sessionStorage.getItem("planly_timetableOverrides") || "{}");
+      const todayOverrides = allOverrides[dateKey] || {
+        cancelled: [],
+        postponed: {},
+      };
 
-    setMustAttend(
-      classes.filter(cls => {
-        const r = attendance[cls.subject];
+      const classes = (timetable[getTodayDay()] || [])
+        .map((cls, index) => {
+          if (todayOverrides.cancelled.includes(index)) return null;
+          const postponed = todayOverrides.postponed[index];
+          return postponed ? { ...cls, ...postponed } : cls;
+        })
+        .filter(Boolean);
 
-        // If attendance record exists
-        if (r && r.total > 0) {
-          const currentPct = (r.attended / r.total) * 100;
-          const pctIfAbsent =
-            (r.attended / (r.total + 1)) * 100;
+      setTodayClasses(classes);
 
-          return (
-            currentPct < TARGET_ATTENDANCE ||
-            pctIfAbsent < TARGET_ATTENDANCE
-          );
-        }
+      setMustAttend(
+        classes.filter(cls => {
+          const r = attendance[cls.subject];
 
-        // If no record exists yet → assume first class must be attended
-        return true;
-      })
-    );
+          if (r && r.total > 0) {
+            const currentPct = (r.attended / r.total) * 100;
+            const pctIfAbsent =
+              (r.attended / (r.total + 1)) * 100;
 
+            return (
+              currentPct < TARGET_ATTENDANCE ||
+              pctIfAbsent < TARGET_ATTENDANCE
+            );
+          }
+
+          return true;
+        })
+      );
+    };
+
+    refreshDashboard();
+
+    const handleOverrideUpdate = () => refreshDashboard();
+    const handleStorageUpdate = (event) => {
+      if (
+        event.key === TIMETABLE_KEY ||
+        event.key === ATTENDANCE_KEY ||
+        event.key === PLANNER_KEY
+      ) {
+        refreshDashboard();
+      }
+    };
+    const handleVisibilityUpdate = () => {
+      if (document.visibilityState === "visible") refreshDashboard();
+    };
+
+    window.addEventListener("planly:timetable-overrides-updated", handleOverrideUpdate);
+    window.addEventListener("storage", handleStorageUpdate);
+    document.addEventListener("visibilitychange", handleVisibilityUpdate);
+    const midnightRefreshIntervalId = window.setInterval(refreshDashboard, 30 * 1000);
+
+    return () => {
+      window.removeEventListener("planly:timetable-overrides-updated", handleOverrideUpdate);
+      window.removeEventListener("storage", handleStorageUpdate);
+      document.removeEventListener("visibilitychange", handleVisibilityUpdate);
+      window.clearInterval(midnightRefreshIntervalId);
+    };
   }, []);
 
   const handleNameSubmit = (e) => {
@@ -305,7 +371,7 @@ export default function Home() {
               <div>
                 <p className="subject">{cls.subject}</p>
                 <p className="time">
-                  {cls.start}:00 – {cls.end}:00
+                  {formatHour(cls.start)} – {formatHour(cls.end)}
                 </p>
               </div>
               <span className="critical">Critical</span>

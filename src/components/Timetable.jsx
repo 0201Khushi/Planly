@@ -117,6 +117,11 @@ export default function Timetable() {
       "planly_timetableOverrides",
       JSON.stringify(dailyOverrides)
     );
+    window.dispatchEvent(
+      new CustomEvent("planly:timetable-overrides-updated", {
+        detail: { overrides: dailyOverrides },
+      })
+    );
   }, [dailyOverrides]);
 
   useEffect(() => {
@@ -248,6 +253,7 @@ const syncSubjectsToAttendance = (weekSlots) => {
 
     localStorage.removeItem("planly_savedWeek");
     localStorage.removeItem("planly_weekSlots");
+    setDailyOverrides({});
 
     setSavedWeek({});
     setWeekSlots(
