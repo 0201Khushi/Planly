@@ -167,7 +167,7 @@ export default function Home() {
         String(today.getDate()).padStart(2, "0"),
       ].join("-");
       const allOverrides =
-        JSON.parse(sessionStorage.getItem("planly_timetableOverrides") || "{}");
+        JSON.parse(localStorage.getItem("planly_timetableOverrides") || "{}");
       const todayOverrides = allOverrides[dateKey] || {
         cancelled: [],
         postponed: {},
@@ -210,7 +210,8 @@ export default function Home() {
       if (
         event.key === TIMETABLE_KEY ||
         event.key === ATTENDANCE_KEY ||
-        event.key === PLANNER_KEY
+        event.key === PLANNER_KEY ||
+        event.key === "planly_timetableOverrides"
       ) {
         refreshDashboard();
       }

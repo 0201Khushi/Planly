@@ -121,3 +121,28 @@ test("postponed timetable classes use their override start time and cancelled cl
   assert.equal(occurrences[0].start, 12.5);
   assert.equal(occurrences[0].startTimestamp, new Date(2026, 11, 10, 12, 30, 0).getTime());
 });
+
+test("a Wednesday postponement is not reused on the following Wednesday", () => {
+  const now = new Date(2026, 11, 9, 8, 0, 0); // Wednesday
+  const savedWeek = {
+    Wed: [
+      { start: 10, end: 11, subject: "Software Engineering", venue: "Room 5" },
+    ],
+  };
+  const overrides = {
+    "2026-12-09": {
+      cancelled: [],
+      postponed: { 0: { start: 12, end: 13 } },
+    },
+  };
+
+  const currentWednesday = getTimetableClassOccurrences(savedWeek, overrides, now, 1)[0];
+  const nextWednesday = getTimetableClassOccurrences(savedWeek, overrides, now, 8).find(
+    (occurrence) => occurrence.dateKey === "2026-12-16"
+  );
+
+  assert.equal(currentWednesday.start, 12);
+  assert.equal(currentWednesday.startTimestamp, new Date(2026, 11, 9, 12, 0, 0).getTime());
+  assert.equal(nextWednesday.start, 10);
+  assert.equal(nextWednesday.startTimestamp, new Date(2026, 11, 16, 10, 0, 0).getTime());
+});

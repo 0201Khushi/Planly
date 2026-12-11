@@ -483,7 +483,7 @@ export async function syncTimetableNotifications(savedWeekOverride = null) {
 
   let overrides = {};
   try {
-    overrides = JSON.parse(sessionStorage.getItem("planly_timetableOverrides")) || {};
+    overrides = JSON.parse(localStorage.getItem("planly_timetableOverrides")) || {};
   } catch (error) {
     overrides = {};
   }
@@ -650,7 +650,7 @@ export function useNotifications() {
         }
         notifiedState = JSON.parse(localStorage.getItem(NOTIFICATIONS_STATE_KEY)) || {};
         savedWeek = JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
-        const overridesStr = sessionStorage.getItem("planly_timetableOverrides");
+        const overridesStr = localStorage.getItem("planly_timetableOverrides");
         allOverrides = overridesStr ? JSON.parse(overridesStr) : {};
       } catch (error) {
         console.error("Error reading storage for notifications:", error);

@@ -97,8 +97,29 @@ export default function Timetable() {
 
   const [savedWeek, setSavedWeek] = useState({});
   const [dailyOverrides, setDailyOverrides] = useState(() => {
-    const stored = sessionStorage.getItem("planly_timetableOverrides");
-    return stored ? JSON.parse(stored) : {};
+    const stored = localStorage.getItem("planly_timetableOverrides");
+    if (!stored) {
+      const oldSessionState = sessionStorage.getItem("planly_timetableOverrides");
+      if (oldSessionState) {
+        try {
+          const migratedOverrides = JSON.parse(oldSessionState);
+          localStorage.setItem(
+            "planly_timetableOverrides",
+            JSON.stringify(migratedOverrides)
+          );
+          return migratedOverrides;
+        } catch (error) {
+          console.error("Failed to migrate timetable overrides", error);
+        }
+      }
+      return {};
+    }
+    try {
+      return JSON.parse(stored);
+    } catch (error) {
+      console.error("Failed to parse timetable overrides", error);
+      return {};
+    }
   });
   const [postponePicker, setPostponePicker] = useState(null);
   const [openMenuIndex, setOpenMenuIndex] = useState(null);
@@ -113,7 +134,7 @@ export default function Timetable() {
   }, []);
 
   useEffect(() => {
-    sessionStorage.setItem(
+    localStorage.setItem(
       "planly_timetableOverrides",
       JSON.stringify(dailyOverrides)
     );
@@ -253,6 +274,8 @@ const syncSubjectsToAttendance = (weekSlots) => {
 
     localStorage.removeItem("planly_savedWeek");
     localStorage.removeItem("planly_weekSlots");
+    localStorage.removeItem("planly_timetableOverrides");
+    sessionStorage.removeItem("planly_timetableOverrides");
     setDailyOverrides({});
 
     setSavedWeek({});
