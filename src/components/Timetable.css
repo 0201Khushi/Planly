@@ -4,6 +4,9 @@
   margin: auto;
   padding: 16px;
   font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .tt-days-card {
