@@ -420,9 +420,30 @@
 }
 .top-section {
   display: flex;
-  justify-content:space-between;
+  justify-content: flex-end;
   align-items: center;
   padding: 12px 0 16px;
+}
+
+.tt-save-bottom {
+  padding: 16px 0 24px;
+}
+
+.tt-save-check {
+  min-width: 72px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  border: none;
+  border-radius: 10px;
+  background: #4F6EF7;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.22);
 }
 /* TIME-BASED CLASS STATES */
 

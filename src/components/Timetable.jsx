@@ -563,19 +563,6 @@ const syncSubjectsToAttendance = (weekSlots) => {
         {/* EDIT MODE (ALWAYS RENDERS WHEN editing=true) */}
         {editing && (
           <>
-            <div className="top-section">
-              <h2 style={{
-      fontSize: "22px",
-      color: "#64748b",
-      fontFamily: "Jura, sans-serif",
-      fontWeight: "500",
-      
-    }}>Edit {activeDay}</h2>
-              <button className="tt-primary-btn" onClick={saveTimetable}>
-                Save Timetable
-              </button>
-            </div>
-
             <div className="tt-slot-grid">
               {weekSlots[activeDay]?.map((slot, index) => (
                 <div className="tt-slot-card" key={index}>
@@ -610,6 +597,16 @@ const syncSubjectsToAttendance = (weekSlots) => {
                   />
                 </div>
               ))}
+            </div>
+            <div className="top-section tt-save-bottom">
+              <button
+                className="tt-save-check"
+                onClick={saveTimetable}
+                aria-label="Save timetable"
+                title="Save timetable"
+              >
+                Save
+              </button>
             </div>
           </>
         )}
