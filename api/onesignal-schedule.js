@@ -61,8 +61,35 @@ export default async function handler(req, res) {
   const exactTimestamp = event.exactTimestamp;
   if (exactTimestamp) {
     const exactDate = new Date(exactTimestamp);
-    if (Number.isNaN(exactDate.getTime()) || exactDate.getTime() <= Date.now()) {
-      return jsonResponse(res, 200, { notificationIds });
+    if (!Number.isNaN(exactDate.getTime()) && exactDate.getTime() > Date.now()) {
+      const response = await fetch(`${ONESIGNAL_API_URL}/notifications`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Key ${restApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          app_id: appId,
+          ...targeting,
+          headings: { en: `Now: ${title}` },
+          contents: { en: exactBody },
+          send_after: exactDate.toISOString(),
+          data: { eventId: String(event.id), type: "exact_event_time" },
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        return jsonResponse(res, response.status, { error: "OneSignal exact-time notification failed", details: payload });
+      }
+      notificationIds.exact = payload.id;
+    }
+  }
+
+  const reminders = Array.isArray(event.reminders) ? event.reminders : [];
+  for (const reminder of reminders) {
+    const reminderDate = new Date(reminder.timestamp);
+    if (!reminder.key || Number.isNaN(reminderDate.getTime()) || reminderDate.getTime() <= Date.now()) {
+      continue;
     }
 
     const response = await fetch(`${ONESIGNAL_API_URL}/notifications`, {
@@ -74,17 +101,23 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         app_id: appId,
         ...targeting,
-        headings: { en: `Now: ${title}` },
-        contents: { en: exactBody },
-        send_after: exactDate.toISOString(),
-        data: { eventId: String(event.id), type: "exact_event_time" },
+        headings: { en: String(reminder.title || `Reminder: ${title}`).slice(0, 100) },
+        contents: { en: String(reminder.body || `Reminder for ${title}`).slice(0, 100) },
+        send_after: reminderDate.toISOString(),
+        data: {
+          eventId: String(event.id),
+          type: String(reminder.key),
+        },
       }),
     });
     const payload = await response.json();
     if (!response.ok) {
-      return jsonResponse(res, response.status, { error: "OneSignal exact-time notification failed", details: payload });
+      return jsonResponse(res, response.status, {
+        error: "OneSignal reminder notification failed",
+        details: payload,
+      });
     }
-    notificationIds.exact = payload.id;
+    notificationIds[String(reminder.key)] = payload.id;
   }
 
   return jsonResponse(res, 200, { notificationIds });

@@ -6,6 +6,7 @@ import {
   getImmediateEventNotification,
   getLocalMidnight,
   getTaskDeadline,
+  getTimetableClassOccurrences,
 } from "../src/utils/useNotifications.js";
 
 test("calculates today and tomorrow using local calendar dates", () => {
@@ -83,4 +84,40 @@ test("creates a separate notification at the exact event time", () => {
   assert.equal(before, null);
   assert.equal(atTime?.title, "Now: Project review");
   assert.equal(atTime?.body, "Starts now at 2:30 PM");
+});
+
+test("creates timetable class occurrences with one-hour, fifteen-minute, and exact-time data", () => {
+  const now = new Date(2026, 11, 10, 8, 0, 0);
+  const savedWeek = {
+    Thu: [
+      { start: 10, end: 11, subject: "Database Systems", venue: "Lab 2" },
+    ],
+  };
+
+  const occurrences = getTimetableClassOccurrences(savedWeek, {}, now, 1);
+  assert.equal(occurrences.length, 1);
+  assert.equal(occurrences[0].subject, "Database Systems");
+  assert.equal(occurrences[0].startTimestamp, new Date(2026, 11, 10, 10, 0, 0).getTime());
+});
+
+test("postponed timetable classes use their override start time and cancelled classes are excluded", () => {
+  const now = new Date(2026, 11, 10, 8, 0, 0);
+  const savedWeek = {
+    Thu: [
+      { start: 9, end: 10, subject: "Cancelled class", venue: "" },
+      { start: 10, end: 11, subject: "Operating Systems", venue: "Room 4" },
+    ],
+  };
+  const overrides = {
+    "2026-12-10": {
+      cancelled: [0],
+      postponed: { 1: { start: 12.5, end: 13.5 } },
+    },
+  };
+
+  const occurrences = getTimetableClassOccurrences(savedWeek, overrides, now, 1);
+  assert.equal(occurrences.length, 1);
+  assert.equal(occurrences[0].subject, "Operating Systems");
+  assert.equal(occurrences[0].start, 12.5);
+  assert.equal(occurrences[0].startTimestamp, new Date(2026, 11, 10, 12, 30, 0).getTime());
 });

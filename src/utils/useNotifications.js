@@ -4,6 +4,7 @@ import { formatTime12Hour, normalizeTimeTo24Hour } from '../../lib/parse-utils.j
 const PLANNER_KEY = "planly_planner_data";
 const TIMETABLE_KEY = "planly_savedWeek";
 const NOTIFICATIONS_STATE_KEY = "planly_notifications_state";
+const TIMETABLE_NOTIFICATION_IDS_KEY = "planly_timetable_notification_ids";
 
 export function getLocalMidnight(value) {
   let date;
@@ -143,6 +144,46 @@ const formatTime = (hour) => {
   return `${displayHour}:${minutes} ${period}`;
 };
 
+export function getTimetableClassOccurrences(savedWeek, overrides = {}, now = new Date(), daysAhead = 7) {
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const occurrences = [];
+
+  for (let dayOffset = 0; dayOffset < daysAhead; dayOffset += 1) {
+    const date = new Date(now);
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() + dayOffset);
+
+    const dayName = days[date.getDay()];
+    const dateKey = formatLocalIsoDate(date);
+    const dayOverrides = overrides[dateKey] || { cancelled: [], postponed: {} };
+
+    (savedWeek?.[dayName] || []).forEach((cls, originalIndex) => {
+      if (dayOverrides.cancelled.includes(originalIndex)) return;
+      const postponed = dayOverrides.postponed[originalIndex];
+      const effectiveClass = postponed ? { ...cls, ...postponed } : cls;
+      const classStart = new Date(date);
+      classStart.setHours(
+        Math.floor(effectiveClass.start),
+        Math.round((effectiveClass.start - Math.floor(effectiveClass.start)) * 60),
+        0,
+        0
+      );
+
+      occurrences.push({
+        id: `class_${dateKey}_${originalIndex}_${effectiveClass.subject}_${effectiveClass.start}`,
+        dateKey,
+        originalIndex,
+        subject: effectiveClass.subject,
+        venue: effectiveClass.venue || "",
+        start: effectiveClass.start,
+        startTimestamp: classStart.getTime(),
+      });
+    });
+  }
+
+  return occurrences;
+}
+
 export async function requestNotificationPermission() {
   if (!("Notification" in window)) return "unsupported";
 
@@ -180,6 +221,10 @@ export async function requestNotificationPermission() {
 }
 
 const ONE_SIGNAL_EXTERNAL_ID_KEY = "planly_onesignal_external_id";
+
+export function isOneSignalSubscriptionActive() {
+  return Boolean(localStorage.getItem("planly_onesignal_subscription_id"));
+}
 
 export function getOneSignalExternalId() {
   let externalId = localStorage.getItem(ONE_SIGNAL_EXTERNAL_ID_KEY);
@@ -357,6 +402,135 @@ export async function scheduleOneSignalEvent(task, immediate = true) {
   }
 }
 
+export async function scheduleOneSignalClass(classOccurrence) {
+  if (!classOccurrence?.id || !classOccurrence.subject) return null;
+
+  let subscriptionId =
+    localStorage.getItem("planly_onesignal_subscription_id");
+
+  if (!subscriptionId) {
+    await initializeOneSignal();
+    subscriptionId =
+      localStorage.getItem("planly_onesignal_subscription_id");
+  }
+  if (!subscriptionId) return null;
+
+  const classStart = new Date(classOccurrence.startTimestamp);
+  if (Number.isNaN(classStart.getTime()) || classStart.getTime() <= Date.now()) {
+    return null;
+  }
+
+  const displayTime = formatTime(classOccurrence.start);
+  const venueText = classOccurrence.venue ? ` at ${classOccurrence.venue}` : "";
+
+  try {
+    const response = await fetch("/api/onesignal-schedule", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subscriptionId,
+        immediate: false,
+        event: {
+          id: classOccurrence.id,
+          title: classOccurrence.subject,
+          displayTime,
+          exactTimestamp: classStart.toISOString(),
+          reminders: [
+            {
+              key: "1_hour",
+              timestamp: new Date(classStart.getTime() - 60 * 60 * 1000).toISOString(),
+              title: `Class in 1 hour: ${classOccurrence.subject}`,
+              body: `Starts at ${displayTime}${venueText}`,
+            },
+            {
+              key: "15_mins",
+              timestamp: new Date(classStart.getTime() - 15 * 60 * 1000).toISOString(),
+              title: `Class in 15 minutes: ${classOccurrence.subject}`,
+              body: `Starts at ${displayTime}${venueText}`,
+            },
+          ],
+        },
+      }),
+    });
+
+    const payload = await response.json();
+    if (!response.ok) {
+      console.error("[Planly Notifications] OneSignal class scheduling failed.", payload);
+      return null;
+    }
+    return payload.notificationIds || null;
+  } catch (error) {
+    console.error("[Planly Notifications] OneSignal class scheduling request failed.", error);
+    return null;
+  }
+}
+
+export async function syncTimetableNotifications(savedWeekOverride = null) {
+  if (!isOneSignalSubscriptionActive()) {
+    await initializeOneSignal();
+  }
+  if (!isOneSignalSubscriptionActive()) return;
+
+  let savedWeek = savedWeekOverride;
+  if (!savedWeek) {
+    try {
+      savedWeek = JSON.parse(localStorage.getItem(TIMETABLE_KEY)) || {};
+    } catch (error) {
+      console.error("Failed to read timetable for notification sync:", error);
+      savedWeek = {};
+    }
+  }
+
+  let overrides = {};
+  try {
+    overrides = JSON.parse(sessionStorage.getItem("planly_timetableOverrides")) || {};
+  } catch (error) {
+    overrides = {};
+  }
+
+  let previousIds = {};
+  try {
+    previousIds = JSON.parse(localStorage.getItem(TIMETABLE_NOTIFICATION_IDS_KEY)) || {};
+  } catch (error) {
+    previousIds = {};
+  }
+
+  const occurrences = getTimetableClassOccurrences(savedWeek, overrides);
+  const desiredIds = new Set(occurrences.map((occurrence) => occurrence.id));
+
+  for (const [occurrenceId, notificationIds] of Object.entries(previousIds)) {
+    if (desiredIds.has(occurrenceId)) continue;
+    await cancelOneSignalEvent({ oneSignalNotificationIds: notificationIds });
+  }
+
+  const nextIds = {};
+  for (const occurrence of occurrences) {
+    const existingIds = previousIds[occurrence.id];
+    const hasCompleteSchedule =
+      existingIds?.exact &&
+      existingIds?.["1_hour"] &&
+      existingIds?.["15_mins"];
+
+    if (hasCompleteSchedule) {
+      nextIds[occurrence.id] = existingIds;
+      continue;
+    }
+
+    if (existingIds) {
+      await cancelOneSignalEvent({
+        oneSignalNotificationIds: existingIds,
+      });
+    }
+
+    const notificationIds = await scheduleOneSignalClass(occurrence);
+    if (notificationIds) {
+      nextIds[occurrence.id] = notificationIds;
+    }
+  }
+
+  localStorage.setItem(TIMETABLE_NOTIFICATION_IDS_KEY, JSON.stringify(nextIds));
+}
+
 export async function cancelOneSignalEvent(task) {
   if (!task?.oneSignalNotificationIds) return;
 
@@ -411,6 +585,9 @@ export function useNotifications() {
 
       plannerData.forEach((task) => {
         if (!task?.id || task.completed) return;
+        if (isOneSignalSubscriptionActive()) {
+          return;
+        }
 
         const taskDeadline = getTaskDeadline(task);
         if (!taskDeadline?.hasTime) return;
@@ -485,6 +662,12 @@ export function useNotifications() {
 
       immediateTasks.forEach((task) => {
         if (!task?.id || task.completed) return;
+        if (isOneSignalSubscriptionActive()) {
+          console.log(
+            `[Planly Notifications] Skipping browser immediate notification for "${task.title || "Untitled event"}"; OneSignal REST API owns delivery.`
+          );
+          return;
+        }
 
         const taskId = task.id;
         const createdKey = `created_${taskId}`;
@@ -518,7 +701,7 @@ export function useNotifications() {
         const daysLeft = getCalendarDayDistance(task.date, now);
         if (daysLeft === null || daysLeft < 0) return;
 
-        if (hasTime && now >= deadlineTime) {
+        if (hasTime && now >= deadlineTime && !isOneSignalSubscriptionActive()) {
           const exactKey = "exact_time";
           if (!notifiedState[taskId].includes(exactKey)) {
             const exactNotification = getExactEventNotification(task, now);
@@ -624,6 +807,21 @@ export function useNotifications() {
         }
 
         const classStartTime = midnightMs + Number(cls.start) * 60 * 60 * 1000;
+        if (isOneSignalSubscriptionActive()) {
+          return;
+        }
+
+        if (now >= classStartTime && now < classStartTime + 60 * 1000) {
+          const exactKey = "exact_time";
+          if (!notifiedState[classId].includes(exactKey)) {
+            showNotificationSafely(`Now: ${cls.subject}`, {
+              body: `Starts now at ${formatTime(cls.start)}${cls.venue ? ` at ${cls.venue}` : ""}`,
+              tag: `${classId}_${exactKey}`,
+            });
+            notifiedState[classId].push(exactKey);
+          }
+        }
+
         const classReminders = [
           { key: "1_hour", time: classStartTime - 60 * 60 * 1000 },
           { key: "15_mins", time: classStartTime - 15 * 60 * 1000 },
@@ -663,6 +861,8 @@ export function useNotifications() {
       if (Notification.permission !== "granted") return;
 
       try {
+        await syncTimetableNotifications();
+
         const storedTasks = JSON.parse(localStorage.getItem(PLANNER_KEY)) || [];
         if (!Array.isArray(storedTasks)) return;
 
@@ -709,11 +909,15 @@ export function useNotifications() {
       if (event.key === PLANNER_KEY || event.key === NOTIFICATIONS_STATE_KEY) {
         checkNotifications();
       }
+      if (event.key === TIMETABLE_KEY) {
+        void syncTimetableNotifications();
+      }
     };
 
     const handleVisibilityChanged = () => {
       if (document.visibilityState === "visible") {
         checkNotifications();
+        void syncTimetableNotifications();
       }
     };
 
@@ -723,9 +927,13 @@ export function useNotifications() {
 
     // Check frequently so timed events notify close to their exact local time.
     const intervalId = setInterval(checkNotifications, 15 * 1000);
+    const timetableSyncIntervalId = setInterval(() => {
+      void syncTimetableNotifications();
+    }, 60 * 60 * 1000);
 
     return () => {
       clearInterval(intervalId);
+      clearInterval(timetableSyncIntervalId);
       exactTimers.forEach((timer) => window.clearTimeout(timer.timerId));
       exactTimers.clear();
       window.removeEventListener("planly:planner-updated", handlePlannerUpdated);

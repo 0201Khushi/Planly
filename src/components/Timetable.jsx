@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { FiClock, FiX, FiRotateCcw, FiEdit, FiMoreVertical, FiCheck } from "react-icons/fi";
 import mixpanel from "../utils/analytics";
+import {
+  syncTimetableNotifications,
+} from "../utils/useNotifications";
 import "./Timetable.css";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -115,6 +118,10 @@ export default function Timetable() {
       JSON.stringify(dailyOverrides)
     );
   }, [dailyOverrides]);
+
+  useEffect(() => {
+    void syncTimetableNotifications(savedWeek);
+  }, [savedWeek, dailyOverrides]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
