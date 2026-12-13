@@ -26,13 +26,18 @@ export default async function handler(req, res) {
     : [];
 
   for (const notificationId of ids) {
-    await fetch(
-      `${ONESIGNAL_API_URL}/notifications/${encodeURIComponent(notificationId)}?app_id=${encodeURIComponent(appId)}`,
-      {
-        method: "DELETE",
-        headers: { "Authorization": `Key ${restApiKey}` },
-      }
-    );
+    try {
+      await fetch(
+        `${ONESIGNAL_API_URL}/notifications/${encodeURIComponent(notificationId)}?app_id=${encodeURIComponent(appId)}`,
+        {
+          method: "DELETE",
+          headers: { "Authorization": `Key ${restApiKey}` },
+        }
+      );
+    } catch (error) {
+      console.error("OneSignal cancellation request failed:", error);
+      return res.status(502).json({ error: "OneSignal scheduling service unavailable" });
+    }
   }
 
   return res.status(200).json({ cancelled: ids.length });

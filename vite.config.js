@@ -58,7 +58,11 @@ function localApiPlugin() {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   if (env.GROQ_API_KEY) process.env.GROQ_API_KEY = env.GROQ_API_KEY
-  const oneSignalAppId = env.ONESIGNAL_APP_ID || env.ONE_SIGNAL_APP_ID
+  const oneSignalAppId =
+    env.VITE_ONESIGNAL_APP_ID ||
+    env.VITE_ONE_SIGNAL_APP_ID ||
+    env.ONESIGNAL_APP_ID ||
+    env.ONE_SIGNAL_APP_ID
   const oneSignalRestApiKey = env.ONESIGNAL_REST_API_KEY || env.ONE_SIGNAL_REST_API_KEY
   if (oneSignalAppId) {
     process.env.ONESIGNAL_APP_ID = oneSignalAppId

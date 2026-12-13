@@ -7,6 +7,28 @@ function jsonResponse(res, status, payload) {
   return res.json(payload);
 }
 
+async function sendOneSignalRequest(path, method, restApiKey, body) {
+  let response;
+  try {
+    response = await fetch(`${ONESIGNAL_API_URL}${path}`, {
+      method,
+      headers: {
+        "Authorization": `Key ${restApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    throw new Error(`OneSignal request failed: ${error?.message || String(error)}`);
+  }
+
+  const payload = await response.json();
+  if (!response.ok) {
+    return { response, payload, ok: false };
+  }
+  return { response, payload, ok: true };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return jsonResponse(res, 405, { error: "Method not allowed" });
@@ -20,7 +42,7 @@ export default async function handler(req, res) {
     process.env.ONESIGNAL_REST_API_KEY ||
     process.env.ONE_SIGNAL_REST_API_KEY;
 
-  if (!subscriptionId) {
+  if (typeof subscriptionId !== "string" || !subscriptionId.trim()) {
     return jsonResponse(res, 400, { error: "Invalid push subscription" });
   }
   if (!event?.id) {
@@ -37,51 +59,49 @@ export default async function handler(req, res) {
   const targeting = { include_subscription_ids: [subscriptionId] };
 
   if (immediate) {
-    const response = await fetch(`${ONESIGNAL_API_URL}/notifications`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Key ${restApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    let result;
+    try {
+      result = await sendOneSignalRequest("/notifications", "POST", restApiKey, {
         app_id: appId,
         ...targeting,
         headings: { en: `Event added: ${title}` },
         contents: { en: event.immediateBody || "Your event was added to Planly" },
         data: { eventId: String(event.id), type: "event_added" },
-      }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      return jsonResponse(res, response.status, { error: "OneSignal immediate notification failed", details: payload });
+      });
+    } catch (error) {
+      console.error("OneSignal immediate scheduling request failed:", error.message);
+      return jsonResponse(res, 502, { error: "OneSignal scheduling service unavailable" });
     }
-    notificationIds.immediate = payload.id;
+    if (!result.ok) {
+      console.error("OneSignal immediate scheduling rejected:", result.payload);
+      return jsonResponse(res, result.response.status, { error: "OneSignal immediate notification failed", details: result.payload });
+    }
+    notificationIds.immediate = result.payload.id;
   }
 
   const exactTimestamp = event.exactTimestamp;
   if (exactTimestamp) {
     const exactDate = new Date(exactTimestamp);
     if (!Number.isNaN(exactDate.getTime()) && exactDate.getTime() > Date.now()) {
-      const response = await fetch(`${ONESIGNAL_API_URL}/notifications`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Key ${restApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      let result;
+      try {
+        result = await sendOneSignalRequest("/notifications", "POST", restApiKey, {
           app_id: appId,
           ...targeting,
           headings: { en: `Now: ${title}` },
           contents: { en: exactBody },
           send_after: exactDate.toISOString(),
           data: { eventId: String(event.id), type: "exact_event_time" },
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok) {
-        return jsonResponse(res, response.status, { error: "OneSignal exact-time notification failed", details: payload });
+        });
+      } catch (error) {
+        console.error("OneSignal exact-time scheduling request failed:", error.message);
+        return jsonResponse(res, 502, { error: "OneSignal scheduling service unavailable" });
       }
-      notificationIds.exact = payload.id;
+      if (!result.ok) {
+        console.error("OneSignal exact-time scheduling rejected:", result.payload);
+        return jsonResponse(res, result.response.status, { error: "OneSignal exact-time notification failed", details: result.payload });
+      }
+      notificationIds.exact = result.payload.id;
     }
   }
 
@@ -92,13 +112,9 @@ export default async function handler(req, res) {
       continue;
     }
 
-    const response = await fetch(`${ONESIGNAL_API_URL}/notifications`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Key ${restApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    let result;
+    try {
+      result = await sendOneSignalRequest("/notifications", "POST", restApiKey, {
         app_id: appId,
         ...targeting,
         headings: { en: String(reminder.title || `Reminder: ${title}`).slice(0, 100) },
@@ -108,16 +124,19 @@ export default async function handler(req, res) {
           eventId: String(event.id),
           type: String(reminder.key),
         },
-      }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      return jsonResponse(res, response.status, {
+      });
+    } catch (error) {
+      console.error("OneSignal reminder scheduling request failed:", error.message);
+      return jsonResponse(res, 502, { error: "OneSignal scheduling service unavailable" });
+    }
+    if (!result.ok) {
+      console.error("OneSignal reminder scheduling rejected:", result.payload);
+      return jsonResponse(res, result.response.status, {
         error: "OneSignal reminder notification failed",
-        details: payload,
+        details: result.payload,
       });
     }
-    notificationIds[String(reminder.key)] = payload.id;
+    notificationIds[String(reminder.key)] = result.payload.id;
   }
 
   return jsonResponse(res, 200, { notificationIds });

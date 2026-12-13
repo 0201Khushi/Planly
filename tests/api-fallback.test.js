@@ -3,6 +3,7 @@ import process from "node:process";
 import test from "node:test";
 import parseHandler from "../api/parse.js";
 import splitHandler from "../api/split.js";
+import scheduleHandler from "../api/onesignal-schedule.js";
 
 function createResponse() {
   return {
@@ -62,4 +63,51 @@ test("split handler keeps every event with a numeric day-month date", async () =
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, events);
+});
+
+test("OneSignal schedule handler rejects a missing push subscription", async () => {
+  const response = createResponse();
+
+  await scheduleHandler(
+    { method: "POST", body: { event: { id: "test", title: "Test" } } },
+    response
+  );
+
+  assert.equal(response.statusCode, 400);
+  assert.deepEqual(response.body, { error: "Invalid push subscription" });
+});
+
+test("OneSignal schedule handler reports missing server configuration", async () => {
+  const originalAppId = process.env.ONESIGNAL_APP_ID;
+  const originalRestKey = process.env.ONESIGNAL_REST_API_KEY;
+  delete process.env.ONESIGNAL_APP_ID;
+  delete process.env.ONESIGNAL_REST_API_KEY;
+
+  try {
+    const response = createResponse();
+    await scheduleHandler(
+      {
+        method: "POST",
+        body: {
+          subscriptionId: "test-subscription",
+          event: { id: "test", title: "Test" },
+        },
+      },
+      response
+    );
+
+    assert.equal(response.statusCode, 503);
+    assert.deepEqual(response.body, { error: "OneSignal server configuration is missing" });
+  } finally {
+    if (originalAppId === undefined) {
+      delete process.env.ONESIGNAL_APP_ID;
+    } else {
+      process.env.ONESIGNAL_APP_ID = originalAppId;
+    }
+    if (originalRestKey === undefined) {
+      delete process.env.ONESIGNAL_REST_API_KEY;
+    } else {
+      process.env.ONESIGNAL_REST_API_KEY = originalRestKey;
+    }
+  }
 });

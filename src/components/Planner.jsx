@@ -397,7 +397,20 @@ function Planner() {
   function handleUndo() {
     if (!recentlyDeleted) return;
 
-    setTasks((prev) => [recentlyDeleted, ...prev]);
+    const taskToRestore = recentlyDeleted;
+    setTasks((prev) => [taskToRestore, ...prev]);
+    if (!taskToRestore.completed) {
+      void scheduleOneSignalEvent(taskToRestore).then((notificationIds) => {
+        if (!notificationIds) return;
+        setTasks((prev) =>
+          prev.map((task) =>
+            task.id === taskToRestore.id
+              ? { ...task, oneSignalNotificationIds: notificationIds }
+              : task
+          )
+        );
+      });
+    }
     setRecentlyDeleted(null);
 
     if (undoTimeout) clearTimeout(undoTimeout);
@@ -411,11 +424,27 @@ function Planner() {
       });
     }
 
+    if (!task) return;
+
+    const updatedTask = { ...task, completed: !task.completed };
     setTasks((prev) =>
-      prev.map((task) =>
-        task.id === id ? { ...task, completed: !task.completed } : task
-      )
+      prev.map((item) => item.id === id ? updatedTask : item)
     );
+
+    if (updatedTask.completed) {
+      void cancelOneSignalEvent(updatedTask);
+    } else {
+      void scheduleOneSignalEvent(updatedTask).then((notificationIds) => {
+        if (!notificationIds) return;
+        setTasks((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? { ...item, oneSignalNotificationIds: notificationIds }
+              : item
+          )
+        );
+      });
+    }
   }
 
   function handleAddCategory() {
