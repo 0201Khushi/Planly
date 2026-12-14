@@ -19,7 +19,22 @@
 
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#5B6CFF" />
-    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js" defer></script>
+    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+    <script>
+      window.OneSignalDeferred = window.OneSignalDeferred || [];
+      window.OneSignalDeferred.push(async function (OneSignal) {
+        await OneSignal.init({
+          appId: "e910c8f2-4e6b-41cc-83e0-4d0619b6fb9c",
+          safari_web_id: "web.onesignal.auto.66c89079-ab76-4c24-84be-2fca07f56f6c",
+          allowLocalhostAsSecureOrigin: true,
+          serviceWorkerParam: { scope: "/" },
+          serviceWorkerPath: "/OneSignalSDKWorker.js",
+          notifyButton: {
+            enable: true,
+          },
+        });
+      });
+    </script>
 
   </head>
   <body>

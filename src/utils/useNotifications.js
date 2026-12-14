@@ -294,7 +294,8 @@ async function ensureOneSignalWorkerRegistration() {
 export async function initializeOneSignal() {
   const appId =
     import.meta.env.VITE_ONESIGNAL_APP_ID ||
-    import.meta.env.VITE_ONE_SIGNAL_APP_ID;
+    import.meta.env.VITE_ONE_SIGNAL_APP_ID ||
+    "e910c8f2-4e6b-41cc-83e0-4d0619b6fb9c";
 
   if (!appId) {
     console.warn("[Planly Notifications] OneSignal App ID is not configured; using browser fallback/local timers.");
@@ -361,7 +362,7 @@ export async function initializeOneSignal() {
             serviceWorkerParam: { scope: "/" },
             serviceWorkerPath: "/OneSignalSDKWorker.js",
             notifyButton: {
-              enable: false,
+              enable: true,
             },
           });
         } catch (error) {
