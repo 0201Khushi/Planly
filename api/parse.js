@@ -1,5 +1,5 @@
 import Groq from "groq-sdk";
-import { applyRuleBasedExtraction } from "../lib/parse-utils.js";
+import { applyRuleBasedExtraction } from "../lib/parse-utils.js" ;
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {

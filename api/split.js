@@ -79,7 +79,6 @@ function extractSubjects(text) {
   return text.match(/\b[A-Z]{2,}\b/g) || [];
 }
 
-// Extract dates like 15th Jan, 11 October
 function extractDates(text) {
   return (
     text.match(
