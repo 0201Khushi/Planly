@@ -268,6 +268,29 @@ async function ensureOneSignalPageSdk() {
   });
 }
 
+async function ensureOneSignalWorkerRegistration() {
+  if (!("serviceWorker" in navigator)) {
+    console.warn("[Planly Notifications] Service workers are not supported in this browser.");
+    return null;
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.register(
+      "/OneSignalSDKWorker.js",
+      { scope: "/", updateViaCache: "none" }
+    );
+    await navigator.serviceWorker.ready;
+    console.log(
+      "[Planly Notifications] OneSignal service worker registered:",
+      registration.active?.scriptURL || "/OneSignalSDKWorker.js"
+    );
+    return registration;
+  } catch (error) {
+    console.error("[Planly Notifications] OneSignal service worker registration failed:", error);
+    return null;
+  }
+}
+
 export async function initializeOneSignal() {
   const appId =
     import.meta.env.VITE_ONESIGNAL_APP_ID ||
@@ -299,6 +322,8 @@ export async function initializeOneSignal() {
       console.warn("[Planly Notifications] Could not remove the legacy service worker:", error);
     }
   }
+
+  await ensureOneSignalWorkerRegistration();
 
   if (oneSignalInitializationPromise) {
     return oneSignalInitializationPromise;
